@@ -45,13 +45,16 @@ Universal POS defines 8 core feature modules in `@universal-pos/shared`:
 | Key | Bangla Name | English Name | Depends On | Default for Verticals |
 | :--- | :--- | :--- | :--- | :--- |
 | `units` | পরিমাপের একক ও রূপান্তর | Units & Conversion | None | `grocery`, `chemical`, `electronics` |
-| `batch_expiry` | ব্যাচ ও মেয়াদ ট্র্যাকিং | Batch & Expiry | None | `grocery`, `pharmacy`, `chemical` |
+| `batch_expiry` *(Retired / Unavailable)* | ব্যাচ ও মেয়াদ ট্র্যাকিং | Batch & Expiry | None | None (`isAvailable: false`) |
 | `chemical_safety` | রাসায়নিক নিরাপত্তা ও তথ্য | Chemical Safety | None | `chemical` |
 | `b2b_wholesale` | পাইকারি ও করপোরেট বিক্রয় | B2B & Wholesale | None | `chemical`, `electronics` |
-| `pharmacy_catalog` | ফার্মেসি ক্যাটালগ | Pharmacy Catalog | `units`, `batch_expiry` | `pharmacy` |
+| `pharmacy_catalog` | ফার্মেসি ক্যাটালগ | Pharmacy Catalog | `units` | `pharmacy` |
 | `prescription` | প্রেসক্রিপশন ও ওষুধ বিতরণ | Prescription & Dispensing | `pharmacy_catalog` | `pharmacy` |
 | `serial_tracking` | সিরিয়াল / IMEI ট্র্যাকিং | Serial / IMEI Tracking | None | `electronics` |
 | `vat_mushak` | ভ্যাট ও মূসক চালান (NBR) | VAT & Mushak 6.3 | None | None (requires opt-in) |
+
+> [!NOTE]
+> `batch_expiry` is retired (`isAvailable: false`). It is not shown in admin or platform UI, cannot be allowed or enabled (returns 400 `MODULE_NOT_AVAILABLE`), and `pharmacy_catalog` depends solely on `units`.
 
 ### Dependency Resolution Rules
 - **Enabling**: A module cannot be enabled unless all modules listed in its `dependsOn` array are already **active** (`allowed && enabled`). Attempting to enable returns HTTP `409 Conflict` with code `MODULE_DEPENDENCY_MISSING` and `missingModules: string[]`.
@@ -59,8 +62,8 @@ Universal POS defines 8 core feature modules in `@universal-pos/shared`:
 
 ### Business Type Defaults on Signup
 When a new tenant signs up:
-- Tenants of business type `chemical` automatically receive `units`, `batch_expiry`, `chemical_safety`, and `b2b_wholesale` with `allowed: true, enabled: true`.
-- Tenants of business type `pharmacy` receive `units`, `batch_expiry`, `pharmacy_catalog`, and `prescription` with `allowed: true, enabled: true`.
+- Tenants of business type `chemical` automatically receive `units`, `chemical_safety`, and `b2b_wholesale` with `allowed: true, enabled: true`.
+- Tenants of business type `pharmacy` receive `units`, `pharmacy_catalog`, and `prescription` with `allowed: true, enabled: true`.
 - Tenants of business type `fashion` receive **0 module rows** by default, keeping apparel shops streamlined.
 
 ---

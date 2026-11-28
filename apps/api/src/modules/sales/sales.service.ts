@@ -29,6 +29,8 @@ import { CustomersService } from "../shifts/customers.service.js";
 import { resolveSaleLineUnit } from "./sale-line-unit.helper.js";
 import { ModulesService } from "../modules/modules.service.js";
 
+export const OFFLINE_IMMEDIATE_SYNC_THRESHOLD_SECONDS = 60;
+
 @Injectable()
 export class SalesService {
   constructor(
@@ -1156,6 +1158,21 @@ export class SalesService {
         const isOffline = Boolean(dto.isOffline);
         const catalogVersion = dto.catalogVersion || null;
 
+        if (dto.isOffline && syncedAt) {
+          const diffSeconds = (syncedAt.getTime() - occurredAt.getTime()) / 1000;
+          if (diffSeconds < OFFLINE_IMMEDIATE_SYNC_THRESHOLD_SECONDS) {
+            reviewFlags.push({
+              flag: "OFFLINE_SYNCED_IMMEDIATELY",
+              details: {
+                occurredAt: occurredAt.toISOString(),
+                syncedAt: syncedAt.toISOString(),
+                diffSeconds: Math.round(diffSeconds),
+                reason: "অফলাইন বিক্রয় সংঘটিত হওয়ার ৬০ সেকেন্ডের মধ্যে সিঙ্ক হয়েছে (সম্ভাব্য অনলাইন চেক বাইপাস)।",
+              },
+            });
+          }
+        }
+
         const saleId = dto.id;
         const costMap = new Map(variants.map((v) => [v.id, v.costMinor]));
 
@@ -1648,6 +1665,89 @@ export class SalesService {
         where: { tenantId, status: "open" },
       });
       return { count };
+    });
+  }
+
+  async getOfflineReviewSummary(
+    tenantId: string,
+    query: {
+      startDate?: Date;
+      endDate?: Date;
+      branchId?: string;
+    } = {},
+  ) {
+    return this.tenantContext.runWithTenant(tenantId, async (tx) => {
+      const whereSale: Prisma.SaleWhereInput = {
+        tenantId,
+        isOffline: true,
+      };
+      if (query.branchId) {
+        whereSale.branchId = query.branchId;
+      }
+      if (query.startDate || query.endDate) {
+        whereSale.occurredAt = {};
+        if (query.startDate) whereSale.occurredAt.gte = query.startDate;
+        if (query.endDate) whereSale.occurredAt.lte = query.endDate;
+      }
+
+      const offlineSales = await tx.sale.findMany({
+        where: whereSale,
+        select: {
+          id: true,
+          cashierUserId: true,
+          cashierUser: { select: { id: true, name: true } },
+          shift: {
+            select: {
+              registerId: true,
+              register: { select: { id: true, name: true } },
+            },
+          },
+          reviewFlags: {
+            where: { status: "open" },
+            select: { id: true },
+          },
+        },
+      });
+
+      const cashierMap = new Map<string, { cashierId: string; cashierName: string; offlineSalesCount: number; openFlagsCount: number }>();
+      const registerMap = new Map<string, { registerId: string; registerName: string; offlineSalesCount: number; openFlagsCount: number }>();
+      let totalOfflineSales = 0;
+      let totalOpenFlags = 0;
+
+      for (const sale of offlineSales) {
+        totalOfflineSales++;
+        const openFlags = sale.reviewFlags?.length || 0;
+        totalOpenFlags += openFlags;
+
+        // Cashier aggregation
+        const cid = sale.cashierUserId || "unknown";
+        const cname = sale.cashierUser?.name || "Unknown";
+        const cEntry = cashierMap.get(cid) || { cashierId: cid, cashierName: cname, offlineSalesCount: 0, openFlagsCount: 0 };
+        cEntry.offlineSalesCount++;
+        cEntry.openFlagsCount += openFlags;
+        cashierMap.set(cid, cEntry);
+
+        // Register aggregation
+        const rid = sale.shift?.registerId || "unknown";
+        const rname = sale.shift?.register?.name || "Unknown";
+        const rEntry = registerMap.get(rid) || { registerId: rid, registerName: rname, offlineSalesCount: 0, openFlagsCount: 0 };
+        rEntry.offlineSalesCount++;
+        rEntry.openFlagsCount += openFlags;
+        registerMap.set(rid, rEntry);
+      }
+
+      return {
+        dateRange: {
+          startDate: query.startDate ? query.startDate.toISOString() : null,
+          endDate: query.endDate ? query.endDate.toISOString() : null,
+        },
+        cashiers: Array.from(cashierMap.values()).sort((a, b) => b.offlineSalesCount - a.offlineSalesCount),
+        registers: Array.from(registerMap.values()).sort((a, b) => b.offlineSalesCount - a.offlineSalesCount),
+        totals: {
+          offlineSalesCount: totalOfflineSales,
+          openFlagsCount: totalOpenFlags,
+        },
+      };
     });
   }
 }

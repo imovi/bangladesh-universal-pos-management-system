@@ -814,6 +814,132 @@ describe("Milestone D1: Offline Sales Engine & API Integration Tests", () => {
       expect(res.body.data.status).toBe("resolved");
       expect(res.body.data.resolutionNotes).toBe("Reviewed and approved by manager");
     });
+
+    it("Section 0.3: GET /sales/offline-review/summary returns breakdown per cashier and per register", async () => {
+      const res = await request(app.getHttpServer())
+        .get("/api/v1/sales/offline-review/summary")
+        .set("Authorization", `Bearer ${managerToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toBeDefined();
+      expect(Array.isArray(res.body.data.cashiers)).toBe(true);
+      expect(Array.isArray(res.body.data.registers)).toBe(true);
+      expect(typeof res.body.data.totals.offlineSalesCount).toBe("number");
+      expect(typeof res.body.data.totals.openFlagsCount).toBe("number");
+
+      if (res.body.data.cashiers.length > 0) {
+        const c = res.body.data.cashiers[0];
+        expect(c).toHaveProperty("cashierId");
+        expect(c).toHaveProperty("cashierName");
+        expect(c).toHaveProperty("offlineSalesCount");
+        expect(c).toHaveProperty("openFlagsCount");
+      }
+      if (res.body.data.registers.length > 0) {
+        const r = res.body.data.registers[0];
+        expect(r).toHaveProperty("registerId");
+        expect(r).toHaveProperty("registerName");
+        expect(r).toHaveProperty("offlineSalesCount");
+        expect(r).toHaveProperty("openFlagsCount");
+      }
+    });
+
+    it("Section 0.3: offline sale synced < 60s after occurredAt receives OFFLINE_SYNCED_IMMEDIATELY flag", async () => {
+      const saleId = uuidv7();
+      const dateKey = formatDateKey(new Date(), "Asia/Dhaka");
+      const immediateTime = new Date(); // synced right now, occurredAt right now (< 60s)
+
+      const salePayload = {
+        id: saleId,
+        invoiceNumber: `${registerCode}-O-${dateKey}-9981`,
+        shiftId: openShiftId,
+        branchId,
+        isOffline: true,
+        catalogVersion: "v-initial",
+        occurredAt: immediateTime.toISOString(),
+        items: [
+          {
+            variantId: variantId,
+            quantity: 1,
+            unitPriceMinor: 220000,
+          },
+        ],
+        payments: [
+          {
+            paymentMethod: "cash",
+            amountMinor: 220000,
+          },
+        ],
+        expectedTotalMinor: 220000,
+      };
+
+      const res = await request(app.getHttpServer())
+        .post("/api/v1/sales")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .set("Idempotency-Key", saleId)
+        .send(salePayload);
+
+      expect([200, 201]).toContain(res.status);
+
+      // Verify SaleReviewFlag OFFLINE_SYNCED_IMMEDIATELY was created
+      const flagsRes = await request(app.getHttpServer())
+        .get(`/api/v1/sales/offline-review`)
+        .set("Authorization", `Bearer ${managerToken}`);
+
+      expect(flagsRes.status).toBe(200);
+      const saleFlags = flagsRes.body.data.items.filter((f: any) => f.saleId === saleId);
+      const immFlag = saleFlags.find((f: any) => f.flag === "OFFLINE_SYNCED_IMMEDIATELY");
+      expect(immFlag).toBeDefined();
+      expect(immFlag.details?.reason).toContain("৬০ সেকেন্ড");
+    });
+
+    it("Section 0.3: offline sale synced 10 minutes later does NOT receive OFFLINE_SYNCED_IMMEDIATELY flag", async () => {
+      const saleId = uuidv7();
+      const dateKey = formatDateKey(new Date(), "Asia/Dhaka");
+      // 10 minutes ago = 600 seconds
+      const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
+
+      const salePayload = {
+        id: saleId,
+        invoiceNumber: `${registerCode}-O-${dateKey}-9982`,
+        shiftId: openShiftId,
+        branchId,
+        isOffline: true,
+        catalogVersion: "v-initial",
+        occurredAt: tenMinsAgo.toISOString(),
+        items: [
+          {
+            variantId: variantId,
+            quantity: 1,
+            unitPriceMinor: 220000,
+          },
+        ],
+        payments: [
+          {
+            paymentMethod: "cash",
+            amountMinor: 220000,
+          },
+        ],
+        expectedTotalMinor: 220000,
+      };
+
+      const res = await request(app.getHttpServer())
+        .post("/api/v1/sales")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .set("Idempotency-Key", saleId)
+        .send(salePayload);
+
+      expect([200, 201]).toContain(res.status);
+
+      // Verify SaleReviewFlag OFFLINE_SYNCED_IMMEDIATELY was NOT created
+      const flagsRes = await request(app.getHttpServer())
+        .get(`/api/v1/sales/offline-review`)
+        .set("Authorization", `Bearer ${managerToken}`);
+
+      expect(flagsRes.status).toBe(200);
+      const saleFlags = flagsRes.body.data.items.filter((f: any) => f.saleId === saleId);
+      const immFlag = saleFlags.find((f: any) => f.flag === "OFFLINE_SYNCED_IMMEDIATELY");
+      expect(immFlag).toBeUndefined();
+    });
   });
 
   describe("8. Batch Sync Endpoint: POST /pos/sync", () => {

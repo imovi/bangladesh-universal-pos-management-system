@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from './prisma.service.js';
 import { Prisma } from '@prisma/client';
 import { v7 as uuidv7 } from 'uuid';
-import { DEFAULT_MODULES_BY_BUSINESS_TYPE, getActiveModules, type ModuleKey } from '@universal-pos/shared';
+import { DEFAULT_MODULES_BY_BUSINESS_TYPE, getActiveModules, MODULE_INFO, type ModuleKey } from '@universal-pos/shared';
 
 export interface CreateTenantSignupData {
   companyName: string;
@@ -357,15 +357,20 @@ export class SystemDbService {
           slug: t.slug,
           businessType: t.businessType,
           status: t.status,
-          modules: t.featureFlags.map((f) => {
-            const key = f.key.replace(/^module\./, '') as ModuleKey;
-            return {
-              key,
-              allowed: f.allowed,
-              enabled: f.enabled,
-              active: activeModules.includes(key),
-            };
-          }),
+          modules: t.featureFlags
+            .filter((f) => {
+              const key = f.key.replace(/^module\./, '') as ModuleKey;
+              return MODULE_INFO[key]?.isAvailable !== false;
+            })
+            .map((f) => {
+              const key = f.key.replace(/^module\./, '') as ModuleKey;
+              return {
+                key,
+                allowed: f.allowed,
+                enabled: f.enabled,
+                active: activeModules.includes(key),
+              };
+            }),
         };
       });
     });

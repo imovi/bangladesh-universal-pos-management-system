@@ -19,6 +19,7 @@ export interface ModuleInfo {
   nameEn: string;
   descriptionBn: string;
   dependsOn: ModuleKey[];
+  isAvailable?: boolean;
 }
 
 export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
@@ -28,6 +29,7 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
     nameEn: "Units & Conversion",
     descriptionBn: "পণ্য পরিমাপের বিভিন্ন একক এবং তাদের পারস্পরিক রূপান্তর",
     dependsOn: [],
+    isAvailable: true,
   },
   batch_expiry: {
     key: "batch_expiry",
@@ -35,6 +37,7 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
     nameEn: "Batch & Expiry",
     descriptionBn: "ব্যাচ, লট ও মেয়াদ উত্তীর্ণের ট্র্যাকিং এবং FEFO নিয়ন্ত্রণ",
     dependsOn: [],
+    isAvailable: false,
   },
   chemical_safety: {
     key: "chemical_safety",
@@ -42,6 +45,7 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
     nameEn: "Chemical Safety",
     descriptionBn: "ঝুঁকি শ্রেণী (Hazard Class), CAS নম্বর, গ্রেড ও MSDS তথ্য",
     dependsOn: [],
+    isAvailable: true,
   },
   b2b_wholesale: {
     key: "b2b_wholesale",
@@ -49,13 +53,15 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
     nameEn: "B2B & Wholesale",
     descriptionBn: "গ্রাহক গ্রুপ ভিত্তিক মূল্য, কোটেশন, চালান ও বাকির সীমা",
     dependsOn: [],
+    isAvailable: true,
   },
   pharmacy_catalog: {
     key: "pharmacy_catalog",
     nameBn: "ফার্মেসি ক্যাটালগ",
     nameEn: "Pharmacy Catalog",
     descriptionBn: "জেনেরিক নাম, শক্তি (Strength), সেবনবিধি ও সর্বোচ্চ খুচরা মূল্য (MRP)",
-    dependsOn: ["units", "batch_expiry"],
+    dependsOn: ["units"],
+    isAvailable: true,
   },
   prescription: {
     key: "prescription",
@@ -63,6 +69,7 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
     nameEn: "Prescription Records",
     descriptionBn: "নিয়ন্ত্রিত ও শিডিউলড ওষুধের প্রেসক্রিপশন সংরক্ষণ ও যাচাই",
     dependsOn: ["pharmacy_catalog"],
+    isAvailable: true,
   },
   serial_tracking: {
     key: "serial_tracking",
@@ -70,6 +77,7 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
     nameEn: "Serial & IMEI Tracking",
     descriptionBn: "স্বতন্ত্র ডিভাইসের সিরিয়াল নম্বর ও IMEI ট্র্যাকিং",
     dependsOn: [],
+    isAvailable: true,
   },
   vat_mushak: {
     key: "vat_mushak",
@@ -77,14 +85,15 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
     nameEn: "VAT Mushak 6.3",
     descriptionBn: "জাতীয় রাজস্ব বোর্ডের নিয়ম অনুযায়ী মূসক ৬.৩ চালান তৈরি",
     dependsOn: [],
+    isAvailable: true,
   },
 };
 
 export const DEFAULT_MODULES_BY_BUSINESS_TYPE: Record<string, ModuleKey[]> = {
   fashion: [],
-  chemical: ["units", "batch_expiry", "chemical_safety", "b2b_wholesale"],
-  pharmacy: ["units", "batch_expiry", "pharmacy_catalog", "prescription"],
-  grocery: ["units", "batch_expiry", "b2b_wholesale"],
+  chemical: ["units", "chemical_safety", "b2b_wholesale"],
+  pharmacy: ["units", "pharmacy_catalog", "prescription"],
+  grocery: ["units", "b2b_wholesale"],
   electronics: ["serial_tracking"],
   retail: [],
   ecommerce: [],
@@ -143,6 +152,10 @@ export function getActiveModules(
   const visiting = new Set<ModuleKey>();
 
   function checkActive(k: ModuleKey): boolean {
+    if (MODULE_INFO[k]?.isAvailable === false) {
+      memo.set(k, false);
+      return false;
+    }
     if (memo.has(k)) return memo.get(k)!;
     if (visiting.has(k)) return false; // Cycle prevention
     if (!isCandidate(k)) {

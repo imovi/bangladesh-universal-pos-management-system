@@ -278,7 +278,7 @@ export default function PlatformDashboardPage() {
                       মডিউল অনুমোদন সেটিংস (Module Allowlist)
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-1">
-                      {MODULE_KEYS.map((key) => {
+                      {MODULE_KEYS.filter((key) => MODULE_INFO[key]?.isAvailable !== false).map((key) => {
                         const info = MODULE_INFO[key];
                         const modState = t.modules.find((m) => m.key === key);
                         const isAllowed = modState?.allowed ?? false;

@@ -233,6 +233,25 @@ export class SalesController {
     return this.salesService.getOfflineReviewCount(req.user.tenantId);
   }
 
+  @Get("offline-review/summary")
+  @RequirePermission(PERMISSIONS.SALE_OFFLINE_REVIEW)
+  async getOfflineReviewSummary(
+    @Req() req: any,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
+    @Query("startDate") startDate?: string,
+    @Query("endDate") endDate?: string,
+    @Query("branchId") branchId?: string,
+  ) {
+    const start = startDate || from;
+    const end = endDate || to;
+    return this.salesService.getOfflineReviewSummary(req.user.tenantId, {
+      startDate: start ? new Date(start) : undefined,
+      endDate: end ? new Date(end) : undefined,
+      branchId,
+    });
+  }
+
   @Get("offline-review")
   @RequirePermission(PERMISSIONS.SALE_OFFLINE_REVIEW)
   async listOfflineReview(

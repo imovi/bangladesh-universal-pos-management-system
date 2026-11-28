@@ -201,7 +201,7 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
   // Section 2: Data & RLS
   describe("Section 2: Feature Flags RLS Isolation", () => {
     it("proves Tenant A cannot read Tenant B's feature flags under tenant context", async () => {
-      // In chemical tenant, 4 module rows exist. In fashion tenant, 0 exist.
+      // In chemical tenant, 3 module rows exist. In fashion tenant, 0 exist.
       await tenantContext.runWithTenant(fashionTenant.tenantId, async (tx) => {
         const fashionFlags = await tx.featureFlag.findMany();
         expect(fashionFlags.length).toBe(0);
@@ -215,7 +215,7 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
 
       await tenantContext.runWithTenant(chemicalTenant.tenantId, async (tx) => {
         const chemicalFlags = await tx.featureFlag.findMany();
-        expect(chemicalFlags.length).toBe(4);
+        expect(chemicalFlags.length).toBe(3);
         expect(chemicalFlags.every((f) => f.tenantId === chemicalTenant.tenantId)).toBe(true);
       });
     });
@@ -227,7 +227,7 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
       const chemicalModules = await modulesService.getModulesForTenant(chemicalTenant.tenantId);
       const activeChemical = chemicalModules.filter((m) => m.active).map((m) => m.key);
       expect(activeChemical.sort()).toEqual(
-        ["b2b_wholesale", "batch_expiry", "chemical_safety", "units"].sort()
+        ["b2b_wholesale", "chemical_safety", "units"].sort()
       );
 
       const fashionModules = await modulesService.getModulesForTenant(fashionTenant.tenantId);
@@ -351,10 +351,12 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
         .get("/api/v1/modules")
         .set("Authorization", `Bearer ${fashionOwnerToken}`);
       expect(res.status).toBe(200);
-      expect(res.body.data.length).toBe(8);
+      expect(res.body.data.length).toBe(7);
 
       const keys = res.body.data.map((m: any) => m.key);
-      expect(keys).toEqual(MODULE_KEYS);
+      expect(keys).not.toContain("batch_expiry");
+      expect(keys).toContain("units");
+      expect(keys).toContain("b2b_wholesale");
     });
 
     it("PATCH /modules/:key returns 400 for unknown key", async () => {
@@ -398,14 +400,20 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
     });
 
     it("PATCH /modules/:key returns 409 MODULE_DEPENDENCY_MISSING if turning on while dependency missing", async () => {
+      // Ensure units is disabled first on fashion tenant
+      await request(app.getHttpServer())
+        .patch("/api/v1/modules/units")
+        .set("Authorization", `Bearer ${fashionOwnerToken}`)
+        .send({ enabled: false });
+
       // Platform admin allows pharmacy_catalog for fashion tenant
       await request(app.getHttpServer())
         .patch(`/api/v1/platform/tenants/${fashionTenant.tenantId}/modules/pharmacy_catalog`)
         .set("Authorization", `Bearer ${platformAdminToken}`)
         .send({ allowed: true });
 
-      // pharmacy_catalog depends on units and batch_expiry.
-      // units is enabled, but batch_expiry is not active!
+      // pharmacy_catalog depends on units.
+      // units is not enabled on fashion tenant!
       const res = await request(app.getHttpServer())
         .patch("/api/v1/modules/pharmacy_catalog")
         .set("Authorization", `Bearer ${fashionOwnerToken}`)
@@ -413,11 +421,11 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
 
       expect(res.status).toBe(409);
       expect(res.body.error?.code).toBe("MODULE_DEPENDENCY_MISSING");
-      expect(res.body.error?.missingModules).toContain("batch_expiry");
+      expect(res.body.error?.missingModules).toContain("units");
     });
 
     it("PATCH /modules/:key returns 409 MODULE_IN_USE_BY_DEPENDENT if turning off module in use", async () => {
-      // In chemical tenant: units, batch_expiry, chemical_safety, b2b_wholesale are active.
+      // In chemical tenant: units, chemical_safety, b2b_wholesale are active.
       // Let's allow and turn on pharmacy_catalog on chemical tenant
       await request(app.getHttpServer())
         .patch(`/api/v1/platform/tenants/${chemicalTenant.tenantId}/modules/pharmacy_catalog`)
@@ -448,7 +456,7 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body.data.activeModules)).toBe(true);
       expect(res.body.data.activeModules).toContain("units");
-      expect(res.body.data.activeModules).toContain("batch_expiry");
+      expect(res.body.data.activeModules).not.toContain("batch_expiry");
     });
 
     it("GET /settings/pos returns activeModules array", async () => {
@@ -584,9 +592,7 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
       expect(getAfterMod("prescription").enabled).toBe(true);
       expect(getAfterMod("prescription").active).toBe(false); // Dep pharmacy_catalog is inactive
 
-      expect(getAfterMod("batch_expiry").allowed).toBe(true);
-      expect(getAfterMod("batch_expiry").enabled).toBe(true);
-      expect(getAfterMod("batch_expiry").active).toBe(true); // batch_expiry has no dependencies
+      expect(getAfterMod("batch_expiry")).toBeUndefined(); // batch_expiry is retired and not returned
 
       // 4. GET /auth/me: treats pharmacy_catalog and prescription as inactive
       const afterMeRes = await request(app.getHttpServer())
@@ -596,7 +602,7 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
       expect(afterMeRes.body.data.activeModules).not.toContain("units");
       expect(afterMeRes.body.data.activeModules).not.toContain("pharmacy_catalog");
       expect(afterMeRes.body.data.activeModules).not.toContain("prescription");
-      expect(afterMeRes.body.data.activeModules).toContain("batch_expiry");
+      expect(afterMeRes.body.data.activeModules).not.toContain("batch_expiry");
 
       // 5. ModuleGuard on /prescription-required returns 403 MODULE_DISABLED
       const blockedGuardRes = await request(app.getHttpServer())
@@ -625,6 +631,50 @@ describe("Phase 2.0 Module System & Platform Admin Integration Tests", () => {
         .set("Authorization", `Bearer ${pharmacyOwnerToken}`);
       expect(restoredGuardRes.status).toBe(200);
       expect(restoredGuardRes.body.data.ok).toBe(true);
+    });
+
+    it("Section 0.1: PATCH on batch_expiry returns 400 MODULE_NOT_AVAILABLE", async () => {
+      // Owner PATCH returns 400 MODULE_NOT_AVAILABLE
+      const ownerRes = await request(app.getHttpServer())
+        .patch("/api/v1/modules/batch_expiry")
+        .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+        .send({ enabled: true });
+      expect(ownerRes.status).toBe(400);
+      expect(ownerRes.body.error?.code).toBe("MODULE_NOT_AVAILABLE");
+
+      // Platform PATCH returns 400 MODULE_NOT_AVAILABLE
+      const platformRes = await request(app.getHttpServer())
+        .patch(`/api/v1/platform/tenants/${chemicalTenant.tenantId}/modules/batch_expiry`)
+        .set("Authorization", `Bearer ${platformAdminToken}`)
+        .send({ allowed: true });
+      expect(platformRes.status).toBe(400);
+      expect(platformRes.body.error?.code).toBe("MODULE_NOT_AVAILABLE");
+    });
+
+    it("Section 0.1: signup of a pharmacy tenant does not create a batch_expiry row", async () => {
+      const pharmacySignup = await tenantsService.signup({
+        companyName: "Batch Expiry Test Pharmacy",
+        slug: "batch-exp-pharmacy-" + Date.now().toString(36),
+        businessType: "pharmacy",
+        owner: {
+          name: "Pharmacy Owner",
+          email: "pharmacy" + Date.now().toString(36) + "@test.com",
+          phone: "+8801700000099",
+          password: "Password123!",
+        },
+        branch: { name: "Branch 1", code: "PH1" },
+      });
+
+      const flags = await tenantContext.runWithTenant(pharmacySignup.tenantId, async (tx) => {
+        return tx.featureFlag.findMany({
+          where: { key: { startsWith: "module." } },
+        });
+      });
+      const keys = flags.map((f) => f.key);
+      expect(keys).not.toContain("module.batch_expiry");
+      expect(keys).toContain("module.units");
+      expect(keys).toContain("module.pharmacy_catalog");
+      expect(keys).toContain("module.prescription");
     });
   });
 });

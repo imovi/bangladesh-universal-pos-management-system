@@ -143,11 +143,10 @@ test.describe.serial("Phase 2.1: Units and Unit Conversion POS Flow", () => {
     await expect(unitSelect2).toBeVisible({ timeout: 5000 });
     // Switch unit to 5L can
     const hclCanUnit = hclProduct.units?.find((u: any) => u.factor === 5 || u.name.includes("ক্যান"));
-    if (hclCanUnit) {
-      await unitSelect2.selectOption(hclCanUnit.id);
-    } else {
-      await unitSelect2.selectOption({ index: 1 });
-    }
+    expect(hclCanUnit).toBeDefined();
+    await unitSelect2.selectOption(hclCanUnit.id);
+    const selectedOption = unitSelect2.locator(`option[value="${hclCanUnit.id}"]`);
+    await expect(selectedOption).toContainText("ক্যান");
     await page.waitForTimeout(300);
 
     // Verify cart grand total: ৳300 + ৳8,500 + ৳225 = ৳9,025

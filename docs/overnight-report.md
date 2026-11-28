@@ -1314,6 +1314,17 @@ Phase 1F closed at [`31ee28b`](https://github.com/imovi/bangladesh-universal-pos
 | [`7ccb0a1`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/7ccb0a1) | perf(sales): conditionally include units and unitPrices only when sale items use product units | Completed | [46098857257](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46098857257) (`SUCCESS`) |
 | [`33865c7`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/33865c7) | docs(phase2.1): record Phase 2.1 implementation and CI verification matrix | Completed | [46100830876](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46100830876) (`SUCCESS`) |
 | [`4ebe889`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/4ebe889) | fix(catalog): phase 2.1 review fixes for units module checks, purchasing validations, and report base quantities | Completed | [46167223324](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46167223324) (`SUCCESS`) |
+| [`270e716`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/270e716) | docs(phase2.1): record Phase 2.1 review fixes CI verification matrix and clean unused imports | Completed | [46169965483](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46169965483) (`SUCCESS`) |
+
+---
+
+## Phase 2.2
+
+### 1. Overview & Commit Verification Matrix
+
+| Commit | Description | Status | CI Run ID & Conclusion |
+| :--- | :--- | :--- | :--- |
+
 
 
 

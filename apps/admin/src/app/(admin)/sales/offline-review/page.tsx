@@ -79,11 +79,44 @@ export default function OfflineReviewPage() {
   const [statusFilter, setStatusFilter] = useState<string>("open");
   const [flagTypeFilter, setFlagTypeFilter] = useState<string>("all");
 
+  const [dateRangePreset, setDateRangePreset] = useState<string>("all");
+  const [summary, setSummary] = useState<{
+    cashiers: Array<{ cashierId: string; cashierName: string; offlineSalesCount: number; openFlagsCount: number }>;
+    registers: Array<{ registerId: string; registerName: string; offlineSalesCount: number; openFlagsCount: number }>;
+    totals: { offlineSalesCount: number; openFlagsCount: number };
+  } | null>(null);
+
   // Resolve Modal
   const [selectedFlag, setSelectedFlag] = useState<ReviewFlag | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [isSubmittingResolve, setIsSubmittingResolve] = useState(false);
   const [resolveSuccessMsg, setResolveSuccessMsg] = useState<string | null>(null);
+
+  const fetchSummary = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      const now = new Date();
+      if (dateRangePreset === "today") {
+        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        params.set("startDate", start.toISOString());
+      } else if (dateRangePreset === "last7") {
+        const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        params.set("startDate", start.toISOString());
+      } else if (dateRangePreset === "last30") {
+        const start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        params.set("startDate", start.toISOString());
+      }
+      if (currentBranch?.id) params.set("branchId", currentBranch.id);
+
+      const res = await apiFetch(`/sales/offline-review/summary?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        setSummary(json.data || json);
+      }
+    } catch {
+      // Non-fatal summary fetch failure
+    }
+  }, [apiFetch, dateRangePreset, currentBranch?.id]);
 
   const fetchFlags = useCallback(async () => {
     setIsLoading(true);
@@ -125,7 +158,8 @@ export default function OfflineReviewPage() {
 
   useEffect(() => {
     fetchFlags();
-  }, [fetchFlags]);
+    fetchSummary();
+  }, [fetchFlags, fetchSummary]);
 
   const handleResolveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,6 +183,7 @@ export default function OfflineReviewPage() {
       setSelectedFlag(null);
       setResolutionNotes("");
       fetchFlags();
+      fetchSummary();
     } catch (err: any) {
       alert(err.message || "Error resolving flag");
     } finally {
@@ -175,6 +210,12 @@ export default function OfflineReviewPage() {
         return (
           <Badge variant="outline" className="bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/20 font-mono text-[11px]">
             CUSTOMER_CREDIT_EXCEEDED
+          </Badge>
+        );
+      case "OFFLINE_SYNCED_IMMEDIATELY":
+        return (
+          <Badge variant="outline" className="bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20 font-mono text-[11px]">
+            {t.flagOfflineSyncedImmediately || "তাৎক্ষণিক অফলাইন সিঙ্ক"}
           </Badge>
         );
       case "NUMBER_MISMATCH":
@@ -233,6 +274,98 @@ export default function OfflineReviewPage() {
           <span>{resolveSuccessMsg}</span>
         </div>
       )}
+
+      {/* Offline Sales & Flags Summary */}
+      <div data-testid="offline-review-summary" className="p-4 bg-card border border-border rounded-xl shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border/60 pb-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-500" />
+            <h2 className="text-sm font-semibold text-foreground">{t.summaryTitle}</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">{c.filter}:</span>
+            <Select value={dateRangePreset} onValueChange={setDateRangePreset}>
+              <SelectTrigger data-testid="summary-daterange-select" className="h-8 text-xs w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t.dateRangeAll}</SelectItem>
+                <SelectItem value="today">{t.dateRangeToday}</SelectItem>
+                <SelectItem value="last7">{t.dateRangeLast7Days}</SelectItem>
+                <SelectItem value="last30">{t.dateRangeLast30Days}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Per Cashier */}
+          <div className="border border-border/70 rounded-lg p-3 bg-muted/20 space-y-2">
+            <h3 className="text-xs font-semibold text-foreground uppercase tracking-wider">{t.summaryCashier}</h3>
+            {summary && summary.cashiers.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-border/50 text-muted-foreground">
+                      <th className="text-left py-1 font-medium">{t.cashierName}</th>
+                      <th className="text-right py-1 font-medium">{t.offlineSales}</th>
+                      <th className="text-right py-1 font-medium">{t.openFlagsCount}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.cashiers.map((cItem) => (
+                      <tr key={cItem.cashierId} data-testid={`summary-cashier-${cItem.cashierId}`} className="border-b border-border/30 last:border-0">
+                        <td className="py-1.5 font-medium">{cItem.cashierName}</td>
+                        <td className="text-right py-1.5 font-mono">{cItem.offlineSalesCount}</td>
+                        <td className="text-right py-1.5 font-mono">
+                          <span className={cItem.openFlagsCount > 0 ? "text-amber-600 font-semibold" : "text-muted-foreground"}>
+                            {cItem.openFlagsCount}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground italic py-2">কোনো তথ্য নেই</p>
+            )}
+          </div>
+
+          {/* Per Register */}
+          <div className="border border-border/70 rounded-lg p-3 bg-muted/20 space-y-2">
+            <h3 className="text-xs font-semibold text-foreground uppercase tracking-wider">{t.summaryRegister}</h3>
+            {summary && summary.registers.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-border/50 text-muted-foreground">
+                      <th className="text-left py-1 font-medium">{t.registerName}</th>
+                      <th className="text-right py-1 font-medium">{t.offlineSales}</th>
+                      <th className="text-right py-1 font-medium">{t.openFlagsCount}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.registers.map((r) => (
+                      <tr key={r.registerId} data-testid={`summary-register-${r.registerId}`} className="border-b border-border/30 last:border-0">
+                        <td className="py-1.5 font-medium">{r.registerName}</td>
+                        <td className="text-right py-1.5 font-mono">{r.offlineSalesCount}</td>
+                        <td className="text-right py-1.5 font-mono">
+                          <span className={r.openFlagsCount > 0 ? "text-amber-600 font-semibold" : "text-muted-foreground"}>
+                            {r.openFlagsCount}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground italic py-2">কোনো তথ্য নেই</p>
+            )}
+          </div>
+        </div>
+      </div>
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center gap-3 p-4 bg-card border border-border rounded-xl shadow-xs">

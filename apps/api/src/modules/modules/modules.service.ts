@@ -38,7 +38,7 @@ export class ModulesService {
 
       const activeModules = getActiveModules(flags);
 
-      return MODULE_KEYS.map((key) => {
+      return MODULE_KEYS.filter((k) => MODULE_INFO[k]?.isAvailable !== false).map((key) => {
         const info = MODULE_INFO[key];
         const state = flagMap.get(key) || { allowed: false, enabled: false };
         const active = activeModules.includes(key);
@@ -83,6 +83,13 @@ export class ModulesService {
       throw new BadRequestException({
         code: "INVALID_MODULE_KEY",
         message: `Unknown module key: ${key}`,
+      });
+    }
+
+    if (MODULE_INFO[key as ModuleKey]?.isAvailable === false) {
+      throw new BadRequestException({
+        code: "MODULE_NOT_AVAILABLE",
+        message: "এই মডিউলটি বর্তমানে অনুপলব্ধ।",
       });
     }
 

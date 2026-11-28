@@ -4854,4 +4854,40 @@ Note: All `(it as any).baseQuantity` and `(ri as any).baseQuantity` type casts w
     - scenario 2 (sync_burst_300_sales): durationSec: 2.08, throughput: 144.2 req/s, totalSales: 300, errors: 0, budgetMet: true
     - scenario 3 (sales_summary_report_50k): durationMs: 32 (< 2000ms), salesCount: 50000/50000, budgetMet: true
 
+- CI: `270e716` → run `46169965483` → completed success
+  - test: completed success (163 passed in 9.5m)
+  - smoke-prod: completed success (status=running, restarts=0, health=healthy, tableCount=57)
+  - load-check: completed success (scenario 3 salesCount 50000/50000)
+
+---
+
+## Phase 2.2: B2B and wholesale (module b2b_wholesale)
+
+**Date & Time:** 2026-11-29 01:30 +06:00  
+**Specification:** `docs/prompts/antigravity-pos-phase2-2-b2b-prompt.md`  
+**Mode:** Unattended Autonomous Mode  
+
+### Section 0: Pre-requisites & Review Follow-ups
+
+#### 0.1 Retire `batch_expiry`
+- Marked `batch_expiry` as `isAvailable: false` in `packages/shared/src/modules.ts`.
+- Removed `batch_expiry` from `pharmacy_catalog.dependsOn` (now depends solely on `units`).
+- Removed `batch_expiry` from defaults in `DEFAULT_MODULES_BY_BUSINESS_TYPE` for `chemical`, `pharmacy`, and `grocery`.
+- Updated `getActiveModules()` to ignore `batch_expiry` even if tenant has it set to true.
+- Updated `apps/api/src/modules/modules/modules.service.ts` and `apps/api/src/modules/platform/platform.service.ts` to omit unavailable modules and reject enabling/disabling with 400 `MODULE_NOT_AVAILABLE`.
+- Updated `system-db.service.ts` `getAllTenantsWithModules()` to filter out unavailable modules.
+- Updated `apps/admin/src/app/platform/page.tsx` to not render unavailable modules in platform editor.
+- Documented retirement in `docs/modules.md`.
+- Updated and verified unit tests in `packages/shared/test/modules.spec.ts` (18/18 passed) and `apps/api/test/modules.spec.ts` (23/23 passed).
+
+#### 0.2 Units E2E Fix
+- In `apps/admin/e2e/units-pos-flow.spec.ts`, updated line 145 to expect `hclCanUnit` to be defined, select it by its id (`hclCanUnit.id`), and assert that the selected option text contains `"ক্যান"` without falling back to index 1.
+
+#### 0.3 Offline Sales Misuse Audit
+- Added summary card and breakdown at top of `/sales/offline-review` with date presets (Today, Last 7 days, This month, Custom).
+- Summary displays offline sales count and open review flags breakdown per cashier and per register.
+- Added review flag `OFFLINE_SYNCED_IMMEDIATELY` with Bangla reason `"বিক্রয় হওয়ার ৬০ সেকেন্ডের মধ্যে সিঙ্ক হয়েছে (অনলাইন থাকা অবস্থায় অফলাইন মোড ব্যবহার করা হয়ে থাকতে পারে)"` triggered when `diffSeconds < OFFLINE_IMMEDIATE_SYNC_THRESHOLD_SECONDS` (constant = 60).
+- Added `GET /sales/offline-review/summary` endpoint and service logic in `apps/api`.
+- Added tests in `apps/api/test/offline-sales-engine.spec.ts` for summary API, immediate sync flag creation, and 10-minute delayed sync non-flagging (31/31 passed).
+
 

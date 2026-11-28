@@ -36,7 +36,7 @@ describe("Module Registry & Helper Functions", () => {
   });
 
   it("enforces correct module dependencies", () => {
-    expect(MODULE_INFO.pharmacy_catalog.dependsOn).toEqual(["units", "batch_expiry"]);
+    expect(MODULE_INFO.pharmacy_catalog.dependsOn).toEqual(["units"]);
     expect(MODULE_INFO.prescription.dependsOn).toEqual(["pharmacy_catalog"]);
 
     const otherKeys = MODULE_KEYS.filter(
@@ -51,19 +51,16 @@ describe("Module Registry & Helper Functions", () => {
     expect(DEFAULT_MODULES_BY_BUSINESS_TYPE.fashion).toEqual([]);
     expect(DEFAULT_MODULES_BY_BUSINESS_TYPE.chemical).toEqual([
       "units",
-      "batch_expiry",
       "chemical_safety",
       "b2b_wholesale",
     ]);
     expect(DEFAULT_MODULES_BY_BUSINESS_TYPE.pharmacy).toEqual([
       "units",
-      "batch_expiry",
       "pharmacy_catalog",
       "prescription",
     ]);
     expect(DEFAULT_MODULES_BY_BUSINESS_TYPE.grocery).toEqual([
       "units",
-      "batch_expiry",
       "b2b_wholesale",
     ]);
     expect(DEFAULT_MODULES_BY_BUSINESS_TYPE.electronics).toEqual(["serial_tracking"]);
@@ -72,6 +69,7 @@ describe("Module Registry & Helper Functions", () => {
 
     for (const type of Object.keys(DEFAULT_MODULES_BY_BUSINESS_TYPE)) {
       expect(DEFAULT_MODULES_BY_BUSINESS_TYPE[type]).not.toContain("vat_mushak");
+      expect(DEFAULT_MODULES_BY_BUSINESS_TYPE[type]).not.toContain("batch_expiry");
     }
   });
 
@@ -146,78 +144,75 @@ describe("Module Registry & Helper Functions", () => {
     it("detects missing dependencies for pharmacy_catalog", () => {
       expect(findMissingDependencies([], "pharmacy_catalog")).toEqual([
         "units",
-        "batch_expiry",
       ]);
-      expect(findMissingDependencies(["units"], "pharmacy_catalog")).toEqual([
-        "batch_expiry",
-      ]);
-      expect(findMissingDependencies(["batch_expiry"], "pharmacy_catalog")).toEqual([
-        "units",
-      ]);
-      expect(
-        findMissingDependencies(["units", "batch_expiry"], "pharmacy_catalog")
-      ).toEqual([]);
+      expect(findMissingDependencies(["units"], "pharmacy_catalog")).toEqual([]);
     });
 
     it("detects missing dependencies for prescription", () => {
       expect(findMissingDependencies([], "prescription")).toEqual(["pharmacy_catalog"]);
       expect(
-        findMissingDependencies(["units", "batch_expiry"], "prescription")
+        findMissingDependencies(["units"], "prescription")
       ).toEqual(["pharmacy_catalog"]);
       expect(findMissingDependencies(["pharmacy_catalog"], "prescription")).toEqual([]);
     });
 
     it("works with Set input", () => {
-      const activeSet = new Set<string>(["units"]);
+      const activeSet = new Set<string>([]);
       expect(findMissingDependencies(activeSet, "pharmacy_catalog")).toEqual([
-        "batch_expiry",
+        "units",
       ]);
+      const activeWithUnits = new Set<string>(["units"]);
+      expect(findMissingDependencies(activeWithUnits, "pharmacy_catalog")).toEqual([]);
     });
   });
 
-  describe("getActiveModules & 3-level dependency chain", () => {
-    it("returns all modules when allowed, enabled and all dependencies in chain are active", () => {
+  describe("getActiveModules & dependency chains", () => {
+    it("getActiveModules never returns batch_expiry even when allowed and enabled", () => {
       const flags = [
-        { key: "units", allowed: true, enabled: true },
         { key: "batch_expiry", allowed: true, enabled: true },
-        { key: "pharmacy_catalog", allowed: true, enabled: true },
-        { key: "prescription", allowed: true, enabled: true },
+        { key: "units", allowed: true, enabled: true },
       ];
       const active = getActiveModules(flags);
       expect(active).toContain("units");
-      expect(active).toContain("batch_expiry");
-      expect(active).toContain("pharmacy_catalog");
-      expect(active).toContain("prescription");
+      expect(active).not.toContain("batch_expiry");
+      expect(isModuleActive(flags, "batch_expiry")).toBe(false);
     });
 
-    it("prescription -> pharmacy_catalog -> units: blocks entire 3-level chain when units is not active", () => {
+    it("pharmacy_catalog is active with only units", () => {
+      const flags = [
+        { key: "units", allowed: true, enabled: true },
+        { key: "pharmacy_catalog", allowed: true, enabled: true },
+      ];
+      const active = getActiveModules(flags);
+      expect(active).toContain("units");
+      expect(active).toContain("pharmacy_catalog");
+      expect(isModuleActive(flags, "pharmacy_catalog")).toBe(true);
+    });
+
+    it("prescription -> pharmacy_catalog -> units: blocks entire chain when units is not active", () => {
       // units is NOT allowed
       const flags = [
         { key: "units", allowed: false, enabled: true },
-        { key: "batch_expiry", allowed: true, enabled: true },
         { key: "pharmacy_catalog", allowed: true, enabled: true },
         { key: "prescription", allowed: true, enabled: true },
       ];
 
       const active = getActiveModules(flags);
-      expect(active).toEqual(["batch_expiry"]);
+      expect(active).toEqual([]);
       expect(isModuleActive(flags, "units")).toBe(false);
       expect(isModuleActive(flags, "pharmacy_catalog")).toBe(false);
       expect(isModuleActive(flags, "prescription")).toBe(false);
-      expect(isModuleActive(flags, "batch_expiry")).toBe(true);
     });
 
     it("prescription -> pharmacy_catalog -> units: blocks prescription when pharmacy_catalog is disabled", () => {
       const flags = [
         { key: "units", allowed: true, enabled: true },
-        { key: "batch_expiry", allowed: true, enabled: true },
         { key: "pharmacy_catalog", allowed: true, enabled: false }, // disabled by owner
         { key: "prescription", allowed: true, enabled: true },
       ];
 
       const active = getActiveModules(flags);
       expect(active).toContain("units");
-      expect(active).toContain("batch_expiry");
       expect(active).not.toContain("pharmacy_catalog");
       expect(active).not.toContain("prescription");
     });

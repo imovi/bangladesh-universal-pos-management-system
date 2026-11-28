@@ -112,3 +112,24 @@ The migration `20261127020000_phase2_1_units_and_conversions` applies backward-c
 2. **Deactivated Unit Resilience:**
    - If a unit is deactivated on the server while a POS terminal is offline, synced sales using that unit are still accepted (protecting customer payments already collected).
    - The server creates a `SaleReviewFlag` (`UNIT_DEACTIVATED`) notifying the store manager of the post-sale discrepancy.
+
+---
+
+## 7. Module Enforcement & Data Integrity
+
+### Endpoints Checking the `units` Module
+When the `units` module is inactive for a tenant, any request containing a `productUnitId` is rejected with `403 MODULE_DISABLED` across:
+- **Product Management:** Product create (`POST /api/v1/products`), product update (`PATCH /api/v1/products/:id`), and barcode creation with a unit (`POST /api/v1/products/:id/variants/:variantId/barcodes`).
+- **Online Sales:** Sale create (`POST /api/v1/sales`) via `SalesService` checking `isModuleActiveForTenant`.
+- **Exchanges:** New sale line creation during exchange (`POST /api/v1/sales/exchange`) via `ExchangesService` and `resolveSaleLineUnit`.
+- **Purchasing:** Purchase order create (`POST /api/v1/purchasing/orders`) and Goods receipt create (`POST /api/v1/purchasing/receipts`).
+
+### Offline Sync Exception
+Offline sales made while the module was active but synced after the module was deactivated are **not** rejected:
+- To protect revenue and audit fidelity for sales already transacted and paid for by customers, `POST /api/v1/pos/sync` accepts the sale and persists the line units.
+- A `SaleReviewFlag` is attached with `flag: "MODULE_DISABLED_AT_SYNC"` and Bangla reason `ইউনিট মডিউল বন্ধ করার পর অফলাইন বিক্রয় সিঙ্ক হয়েছে`.
+
+### Explicit `baseQuantity` Requirement (No Default)
+- Database columns `SaleItem.baseQuantity`, `GoodsReceiptItem.baseQtyReceived`, `PurchaseOrderItem.baseQuantity`, and `SaleReturnItem.baseQuantity` have **no database default** (`@default(1)` dropped in migration `20261128120000_drop_base_quantity_defaults`).
+- Every line insertion pathway (sales, returns, exchanges, purchase orders, goods receipts) must explicitly compute and set `baseQuantity` / `baseQtyReceived`. Omission results in a direct NOT NULL database constraint error, preventing silent unit-factor corruption.
+

@@ -33,6 +33,7 @@ import {
 } from "@/lib/pos/pos-storage";
 import { playErrorBeep, playSuccessBeep } from "@/lib/pos/audio-beep";
 import { PaymentDialog } from "@/components/pos/payment-dialog";
+import { formatUnitNameDisplay } from "@universal-pos/shared";
 import { ReceiptView, ReceiptData } from "@/components/pos/receipt-view";
 import {
   OpenShiftDialog,
@@ -2659,11 +2660,11 @@ export default function PosPage() {
                             </span>
                           </>
                         )}
-                        {item.unitName && item.unitName.toLowerCase() !== "pcs" && item.unitName !== "পিস" && (
+                        {formatUnitNameDisplay(item.unitName) && (
                           <>
                             <span>•</span>
                             <span className="font-medium text-primary">
-                              {item.quantity} {item.unitName} × {formatMoney(unitPrice)}
+                              {item.quantity} {formatUnitNameDisplay(item.unitName)} × {formatMoney(unitPrice)}
                             </span>
                           </>
                         )}

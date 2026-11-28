@@ -1,9 +1,14 @@
-import { Injectable, BadRequestException } from "@nestjs/common";
+import {
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+} from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { v7 as uuidv7 } from "uuid";
 import { TenantContextService } from "../../common/database/tenant-context.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { InventoryService } from "../inventory/inventory.service.js";
+import { ModulesService } from "../modules/modules.service.js";
 import {
   CreateGoodsReceiptDto,
   calculateWeightedAverageCost,
@@ -19,6 +24,7 @@ export class GoodsReceiptsService {
     private readonly tenantContext: TenantContextService,
     private readonly auditService: AuditService,
     private readonly inventoryService: InventoryService,
+    private readonly modulesService: ModulesService,
   ) {}
 
   private async generateGrnNumber(
@@ -104,42 +110,55 @@ export class GoodsReceiptsService {
     });
   }
 
-  private async resolveReceiptItem(
+  private resolveReceiptItem(
     tenantId: string,
-    tx: Prisma.TransactionClient,
     item: CreateGoodsReceiptDto["items"][number],
+    variantMap: Map<string, any>,
+    unitMap: Map<string, any>,
+    poItemMap: Map<string, any>,
   ) {
-    let unitName = "pcs";
+    const variant = variantMap.get(item.variantId);
+    if (!variant) {
+      throw new BadRequestException("ভ্যারিয়েন্ট পাওয়া যায়নি।");
+    }
+
+    let unitName = variant.product?.baseUnit || "pcs";
     let unitFactor = 1;
     let productUnitId = item.productUnitId || null;
 
     const poItemId = (item as any).poItemId || item.purchaseOrderItemId;
+    let poItem: any = null;
+    if (poItemId) {
+      poItem = poItemMap.get(poItemId);
+      if (!poItem) {
+        throw new BadRequestException("ক্রয়াদেশের আইটেম পাওয়া যায়নি।");
+      }
+      if (poItem.variantId !== item.variantId) {
+        throw new BadRequestException({
+          code: "PO_ITEM_VARIANT_MISMATCH",
+          message:
+            "ক্রয়াদেশ আইটেমের ভ্যারিয়েন্টের সাথে গৃহীত ভ্যারিয়েন্ট মিলছে না।",
+        });
+      }
+    }
+
     if (item.productUnitId) {
-      const unit = await tx.productUnit.findUnique({
-        where: { id: item.productUnitId, tenantId },
-      });
+      const unit = unitMap.get(item.productUnitId);
       if (!unit || !unit.isActive || !unit.isPurchaseUnit) {
         throw new BadRequestException("এককটি ক্রয়ের জন্য প্রযোজ্য বা সক্রিয় নয়।");
       }
+      if (unit.productId !== variant.productId) {
+        throw new BadRequestException({
+          code: "UNIT_PRODUCT_MISMATCH",
+          message: "এককটি এই পণ্যের জন্য প্রযোজ্য নয়।",
+        });
+      }
       unitName = unit.name;
       unitFactor = Number(unit.factor);
-    } else if (poItemId) {
-      const poItem = await tx.purchaseOrderItem.findUnique({
-        where: { id: poItemId },
-      });
-      if (poItem) {
-        unitName = poItem.unitName || "pcs";
-        unitFactor = Number(poItem.unitFactor || 1);
-        productUnitId = poItem.productUnitId;
-      }
-    } else {
-      const variant = await tx.productVariant.findUnique({
-        where: { id: item.variantId, tenantId },
-        include: { product: true },
-      });
-      if (variant?.product?.baseUnit) {
-        unitName = variant.product.baseUnit;
-      }
+    } else if (poItem) {
+      unitName = poItem.unitName || variant.product?.baseUnit || "pcs";
+      unitFactor = Number(poItem.unitFactor || 1);
+      productUnitId = poItem.productUnitId || null;
     }
 
     const baseQtyReceived = computeBaseQuantity(item.qtyReceived, unitFactor);
@@ -234,6 +253,22 @@ export class GoodsReceiptsService {
     userId?: string,
     ip?: string,
   ) {
+    const hasAnyUnit = dto.items.some((i: any) => !!i.productUnitId);
+    if (hasAnyUnit) {
+      const isUnitsActive = await this.modulesService.isModuleActiveForTenant(
+        tenantId,
+        "units",
+      );
+      if (!isUnitsActive) {
+        throw new ForbiddenException({
+          code: "MODULE_DISABLED",
+          message:
+            "পরিমাপের একক ও রূপান্তর মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+          moduleKey: "units",
+        });
+      }
+    }
+
     return this.tenantContext.runWithTenant(tenantId, async (tx) => {
       const grnNumber =
         dto.grnNumber || (await this.generateGrnNumber(tenantId, tx));
@@ -249,9 +284,55 @@ export class GoodsReceiptsService {
         }
       }
 
+      const variantIds = [...new Set(dto.items.map((i) => i.variantId))];
+      const unitIds = [
+        ...new Set(
+          dto.items
+            .map((i: any) => i.productUnitId)
+            .filter(Boolean) as string[],
+        ),
+      ];
+      const poItemIds = [
+        ...new Set(
+          dto.items
+            .map((i: any) => i.poItemId || i.purchaseOrderItemId)
+            .filter(Boolean) as string[],
+        ),
+      ];
+
+      const variants = await tx.productVariant.findMany({
+        where: { id: { in: variantIds }, tenantId },
+        include: { product: true },
+      });
+      const variantMap = new Map(variants.map((v) => [v.id, v]));
+
+      const units =
+        unitIds.length > 0
+          ? await tx.productUnit.findMany({
+              where: { id: { in: unitIds }, tenantId },
+            })
+          : [];
+      const unitMap = new Map(units.map((u) => [u.id, u]));
+
+      const poItems =
+        poItemIds.length > 0
+          ? await tx.purchaseOrderItem.findMany({
+              where: { id: { in: poItemIds }, tenantId },
+            })
+          : [];
+      const poItemMap = new Map(poItems.map((p) => [p.id, p]));
+
       const resolvedItems = [];
       for (const item of dto.items) {
-        resolvedItems.push(await this.resolveReceiptItem(tenantId, tx, item));
+        resolvedItems.push(
+          this.resolveReceiptItem(
+            tenantId,
+            item,
+            variantMap,
+            unitMap,
+            poItemMap,
+          ),
+        );
       }
 
       await this.processReceiptItems(tenantId, tx, dto.branchId, resolvedItems);

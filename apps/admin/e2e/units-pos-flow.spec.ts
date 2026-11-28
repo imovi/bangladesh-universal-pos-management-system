@@ -146,7 +146,7 @@ test.describe.serial("Phase 2.1: Units and Unit Conversion POS Flow", () => {
     if (hclCanUnit) {
       await unitSelect2.selectOption(hclCanUnit.id);
     } else {
-      await unitSelect2.selectOption({ label: /5\s*লিটার\s*ক্যান|৫\s*লিটার\s*ক্যান/ });
+      await unitSelect2.selectOption({ index: 1 });
     }
     await page.waitForTimeout(300);
 

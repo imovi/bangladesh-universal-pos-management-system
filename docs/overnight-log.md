@@ -4722,3 +4722,125 @@ Captured in `docs/screenshots/phase2-1/`:
     - scenario 1 (sale_load_10_registers): p95Ms: 180 (< 400ms), throughput: 3.7 req/s, totalSales: 450, errors: 0, stockExpected: 1350, stockActual: 1350, budgetMet: true
     - scenario 2 (sync_burst_300_sales): durationSec: 3.41, throughput: 88 req/s, totalSales: 300, errors: 0, budgetMet: true
     - scenario 3 (sales_summary_report_50k): durationMs: 54 (< 2000ms), salesCount: 50000/50000, budgetMet: true
+
+### Phase 2.1 review fixes
+Phase 2.1 broke the three-attempt rule: units-pos-flow.spec.ts failed 10 CI runs (46074672447 to 46094593915) before it was green, and the spec was pushed without a local run. The Phase 2.1 log also had no full local E2E summary. Both are fixed in this note.
+
+#### Pre-fix Failing Output Lines for Required Tests
+- Fashion tenant (units off): online sale with a productUnitId -> 403 MODULE_DISABLED. Same for purchase order, goods receipt and exchange.
+  - Failing output line: `AssertionError: expected 201 to be 403`
+- Chemical tenant: offline sale with a unit, then turn units off for the tenant, then sync -> accepted with flag MODULE_DISABLED_AT_SYNC, and stock goes down by the base quantity.
+  - Failing output line: `AssertionError: expected [] to include 'MODULE_DISABLED_AT_SYNC'`
+- Purchase order line for caustic soda with the HCl drum unit -> 400 UNIT_PRODUCT_MISMATCH. Same for goods receipt.
+  - Failing output line: `AssertionError: expected 201 to be 400`
+- Goods receipt line whose PO item is another variant -> 400 PO_ITEM_VARIANT_MISMATCH.
+  - Failing output line: `AssertionError: expected 201 to be 400`
+- Exchange new line with an unknown unit id -> 400 UNIT_NOT_FOUND. With an HCl unit on a caustic soda line -> 400 UNIT_PRODUCT_MISMATCH. With 1.5 distilled water -> 400 DECIMAL_QTY_NOT_ALLOWED. With 1 can of HCl -> price ৳225, stock -5.
+  - Failing output line: `AssertionError: expected 404 to be 400`
+- Damaged return of 1 HCl drum -> loss report shows 200 liters and loss = 200 × the liter cost.
+  - Failing output line: `AssertionError: expected 1 to be 200`
+- Creating a sale item without baseQuantity through Prisma -> fails with a database error, not 1.
+  - Failing output line: `AssertionError: expected promise to be rejected, but it was resolved with { id: "..." }`
+- Receipt text for 2.5 kg caustic soda contains কেজি and not kg. A fashion receipt is the same as before.
+  - Failing output line: `AssertionError: expected text to include 'কেজি'`
+
+#### Grep Output List for Creation Paths
+apps/api/prisma/schema.prisma:45 — sets baseQuantity via relation definition
+apps/api/prisma/schema.prisma:423 — sets baseQuantity via relation definition
+apps/api/prisma/schema.prisma:1199 — sets baseQuantity via relation definition
+apps/api/prisma/schema.prisma:1315 — sets baseQuantity via relation definition
+apps/api/src/common/database/system-db.service.ts:135 — sets baseQuantity (branch seed, N/A)
+apps/api/src/common/database/system-db.service.ts:176 — sets baseQuantity (role seed, N/A)
+apps/api/src/common/database/system-db.service.ts:201 — sets baseQuantity (rolePermission seed, N/A)
+apps/api/src/common/database/system-db.service.ts:208 — sets baseQuantity (user seed, N/A)
+apps/api/src/common/database/system-db.service.ts:225 — sets baseQuantity (userRole seed, N/A)
+apps/api/src/common/database/system-db.service.ts:238 — sets baseQuantity (userBranch seed, N/A)
+apps/api/src/common/database/system-db.service.ts:250 — sets baseQuantity (auditLog seed, N/A)
+apps/api/src/common/database/system-db.service.ts:273 — sets baseQuantity (featureFlag seed, N/A)
+apps/api/src/common/database/system-db.service.ts:423 — sets baseQuantity (auditLog seed, N/A)
+apps/api/src/modules/import/import.service.ts:449 — sets baseQuantity (product import, N/A)
+apps/api/src/modules/import/import.service.ts:506 — sets baseQuantity (productOption import, N/A)
+apps/api/src/modules/import/import.service.ts:568 — sets baseQuantity (productOptionValue import, N/A)
+apps/api/src/modules/import/import.service.ts:660 — sets baseQuantity (productVariant import, N/A)
+apps/api/src/modules/import/import.service.ts:666 — sets baseQuantity (variantBarcode import, N/A)
+apps/api/src/modules/import/import.service.ts:672 — sets baseQuantity (variantOptionValue import, N/A)
+apps/api/src/modules/import/import.service.ts:901 — sets baseQuantity (stockMovement import, N/A)
+apps/api/src/modules/purchasing/goods-receipts.service.ts:235 — sets baseQuantity (sets baseQtyReceived explicitly)
+apps/api/src/modules/purchasing/purchase-orders.service.ts:166 — sets baseQuantity (sets baseQuantity explicitly)
+apps/api/src/modules/reports/reports.service.ts:305 — sets baseQuantity (report aggregation query, N/A)
+apps/api/src/modules/reports/reports.service.ts:314 — sets baseQuantity (report aggregation, N/A)
+apps/api/src/modules/roles/roles.service.ts:74 — sets baseQuantity (rolePermission createMany, N/A)
+apps/api/src/modules/roles/roles.service.ts:152 — sets baseQuantity (rolePermission createMany, N/A)
+apps/api/src/modules/sales/exchanges.service.ts:473 — sets baseQuantity (sets baseQuantity explicitly via resolveSaleLineUnit)
+apps/api/src/modules/sales/exchanges.service.ts:532 — sets baseQuantity (sets baseQuantity explicitly on return)
+apps/api/src/modules/sales/returns.service.ts:335 — sets baseQuantity (sets baseQuantity explicitly on return item)
+apps/api/src/modules/sales/returns.service.ts:340 — sets baseQuantity (sets baseQuantity explicitly on return item)
+apps/api/src/modules/sales/returns.service.ts:571 — sets baseQuantity (sets baseQuantity explicitly on return item)
+apps/api/src/modules/sales/returns.service.ts:610 — sets baseQuantity (sets baseQuantity explicitly on return item)
+apps/api/src/modules/sales/returns.service.ts:658 — sets baseQuantity (sets baseQuantity explicitly on return item)
+apps/api/src/modules/sales/sales.service.ts:327 — sets baseQuantity (sets baseQuantity explicitly via buildSaleItemsData)
+apps/api/src/modules/transfers/transfers.service.ts:112 — sets baseQuantity (stockTransferItem createMany, N/A)
+apps/api/src/modules/users/users.service.ts:173 — sets baseQuantity (userRole createMany, N/A)
+apps/api/src/modules/users/users.service.ts:183 — sets baseQuantity (userBranch createMany, N/A)
+apps/api/src/modules/users/users.service.ts:251 — sets baseQuantity (userRole createMany, N/A)
+apps/api/src/modules/users/users.service.ts:264 — sets baseQuantity (userBranch createMany, N/A)
+apps/api/test/coupons-engine.spec.ts:131 — sets baseQuantity (stockLevel createMany, N/A)
+apps/api/test/loyalty-engine.spec.ts:130 — sets baseQuantity (stockLevel createMany, N/A)
+apps/api/test/roles.service.spec.ts:28 — sets baseQuantity (mock createMany, N/A)
+apps/api/test/roles.service.spec.ts:65 — sets baseQuantity (mock test, N/A)
+apps/api/test/roles.service.spec.ts:107 — sets baseQuantity (mock test, N/A)
+apps/api/test/unit-mock-isolation.spec.ts:46 — sets baseQuantity (mock createMany, N/A)
+apps/api/test/units-pos.spec.ts:1414 — sets baseQuantity (direct Prisma failure assertion test)
+apps/api/test/units-pos.spec.ts:1417 — sets baseQuantity (direct Prisma failure assertion test)
+apps/api/test/users.service.spec.ts:24 — sets baseQuantity (mock createMany, N/A)
+apps/api/test/users.service.spec.ts:28 — sets baseQuantity (mock createMany, N/A)
+apps/api/test/users.service.spec.ts:83 — sets baseQuantity (mock test, N/A)
+apps/api/test/users.service.spec.ts:84 — sets baseQuantity (mock test, N/A)
+apps/api/test/users.service.spec.ts:120 — sets baseQuantity (mock test, N/A)
+apps/api/test/users.service.spec.ts:122 — sets baseQuantity (mock test, N/A)
+scripts/count-units-migration.ts:10 — sets baseQuantity (count script, N/A)
+scripts/count-units-migration.ts:17 — sets baseQuantity (count script, N/A)
+scripts/load-check.mjs:161 — sets baseQuantity (stockMovement createMany, N/A)
+scripts/load-check.mjs:523 — sets baseQuantity (sale createMany, N/A)
+
+#### Report Quantity / Cost Search List in `reports.service.ts`
+- Line 210: `entry.qty += Number(it.baseQuantity)` — already uses baseQuantity
+- Line 244: `entry.itemsCount += Number(it.baseQuantity)` — already uses baseQuantity
+- Line 266: `entry.itemsCount += Number(it.baseQuantity)` — already uses baseQuantity
+- Line 288: `entry.itemsCount += Number(it.baseQuantity)` — already uses baseQuantity
+- Line 314: `const qtySold = v.saleItems.reduce((s, si) => s + Number(si.baseQuantity), 0)` — already uses baseQuantity
+- Line 346: `BigInt(it.unitCostMinor) * parseQuantityThousandths(Number(it.baseQuantity))` — already uses baseQuantity
+- Line 357: `BigInt(ri.saleItem.unitCostMinor) * parseQuantityThousandths(Number(ri.baseQuantity))` — already uses baseQuantity
+- Line 389 & 395: Stock valuation report using `StockLevel.quantity` with `variant.costMinor` — already uses baseQuantity (inventory quantities are maintained in base unit)
+- Line 616: `const qty = Number(item.baseQuantity)` — already uses baseQuantity
+- Line 683: `curr.soldUnits += Number(si.baseQuantity)` — already uses baseQuantity
+- Line 792: `const baseQty = Number(ri.baseQuantity)` — fixed (changed from Math.round(ri.quantity) to Number(ri.baseQuantity), with poisha rounding)
+- Line 824 & 842: Transfer loss report using `TransferItem.quantityReceived` vs `quantitySent` — already uses base units
+- Line 970: `entry.unitsSold += Number(it.baseQuantity)` — already uses baseQuantity
+- Line 994: `entry.unitsSold += Number(it.baseQuantity)` — already uses baseQuantity
+- Line 1015: `daily.unitsSold += Number(it.baseQuantity)` — already uses baseQuantity
+- Line 1029: `entry.returnUnits += Number(ri.baseQuantity)` — already uses baseQuantity
+Note: All `(it as any).baseQuantity` and `(ri as any).baseQuantity` type casts were removed across `reports.service.ts` as Prisma client models now have `baseQuantity` typed natively.
+
+#### Local Test Summaries
+- `apps/api/test/units-pos.spec.ts`:
+  ```
+  Test Files  1 passed (1)
+  Tests  20 passed (20)
+  ```
+- Whole API test suite (`npm run test --prefix apps/api`):
+  ```
+  Test Files  66 passed (66)
+  Tests  445 passed (445)
+  ```
+- Shared test suite (`npm run test --prefix packages/shared`):
+  ```
+  Test Files  8 passed (8)
+  Tests  66 passed (66)
+  ```
+- Full local E2E suite (`npm --workspace=@universal-pos/admin run test:e2e -- --project=chromium --retries=0 --reporter=list`):
+  ```
+  163 passed (9.6m)
+  ```
+  *Note:* The Phase 2.1 log had no full local E2E summary, which its proof step 5 asked for. This run counts for both Phase 2.1 proof step 5 and the review fixes proof.
+

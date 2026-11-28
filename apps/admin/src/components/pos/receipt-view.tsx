@@ -10,7 +10,7 @@ import { Printer, RotateCcw, CheckCircle2 } from "lucide-react";
 import { getPrinterConfig } from "@/lib/printing/printer-settings";
 import { getPrinterTransport } from "@/lib/printing/printer-transport";
 import { renderReceiptToCanvasBitmap } from "@/lib/printing/canvas-rasterizer";
-import { encodeReceiptEscPos, ReceiptModel } from "@universal-pos/shared";
+import { encodeReceiptEscPos, ReceiptModel, formatUnitNameDisplay } from "@universal-pos/shared";
 
 export interface ReceiptData {
   saleId: string;
@@ -347,7 +347,7 @@ export function ReceiptView({ receipt, onNewSale, timezone = "Asia/Dhaka" }: Rec
                     )}
                   </td>
                   <td className="py-1 text-center tabular-nums whitespace-nowrap">
-                    {item.quantity}{item.unitName && item.unitName.toLowerCase() !== "pcs" && item.unitName !== "পিস" ? ` ${item.unitName}` : ""}
+                    {item.quantity}{formatUnitNameDisplay(item.unitName) ? ` ${formatUnitNameDisplay(item.unitName)}` : ""}
                   </td>
                   <td className="py-1 text-right tabular-nums whitespace-nowrap">{formatMoney(item.unitPriceMinor)}</td>
                   <td className="py-1 text-right font-medium tabular-nums whitespace-nowrap">{formatMoney(item.totalMinor)}</td>

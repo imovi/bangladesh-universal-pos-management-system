@@ -2,11 +2,13 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { v7 as uuidv7 } from "uuid";
 import { TenantContextService } from "../../common/database/tenant-context.service.js";
 import { AuditService } from "../audit/audit.service.js";
+import { ModulesService } from "../modules/modules.service.js";
 import { CreatePurchaseOrderDto, formatDateKey, computeBaseQuantity } from "@universal-pos/shared";
 
 @Injectable()
@@ -14,6 +16,7 @@ export class PurchaseOrdersService {
   constructor(
     private readonly tenantContext: TenantContextService,
     private readonly auditService: AuditService,
+    private readonly modulesService: ModulesService,
   ) {}
 
   private async generatePoNumber(
@@ -48,6 +51,27 @@ export class PurchaseOrdersService {
     let totalEstimatedMinor = 0n;
     const itemsData = [];
 
+    const variantIds = [...new Set(items.map((i) => i.variantId))];
+    const unitIds = [
+      ...new Set(
+        items.map((i) => i.productUnitId).filter(Boolean) as string[],
+      ),
+    ];
+
+    const variants = await tx.productVariant.findMany({
+      where: { id: { in: variantIds }, tenantId },
+      include: { product: true },
+    });
+    const variantMap = new Map(variants.map((v) => [v.id, v]));
+
+    const units =
+      unitIds.length > 0
+        ? await tx.productUnit.findMany({
+            where: { id: { in: unitIds }, tenantId },
+          })
+        : [];
+    const unitMap = new Map(units.map((u) => [u.id, u]));
+
     for (const item of items) {
       const lineTotal =
         (BigInt(Math.round(item.qtyOrdered * 1000)) *
@@ -55,25 +79,27 @@ export class PurchaseOrdersService {
         1000n;
       totalEstimatedMinor += lineTotal;
 
-      let unitName = "pcs";
+      const variant = variantMap.get(item.variantId);
+      if (!variant) {
+        throw new BadRequestException("ভ্যারিয়েন্ট পাওয়া যায়নি।");
+      }
+
+      let unitName = variant.product?.baseUnit || "pcs";
       let unitFactor = 1;
+
       if (item.productUnitId) {
-        const unit = await tx.productUnit.findUnique({
-          where: { id: item.productUnitId, tenantId },
-        });
+        const unit = unitMap.get(item.productUnitId);
         if (!unit || !unit.isActive || !unit.isPurchaseUnit) {
           throw new BadRequestException("এককটি ক্রয়ের জন্য প্রযোজ্য বা সক্রিয় নয়।");
         }
+        if (unit.productId !== variant.productId) {
+          throw new BadRequestException({
+            code: "UNIT_PRODUCT_MISMATCH",
+            message: "এককটি এই পণ্যের জন্য প্রযোজ্য নয়।",
+          });
+        }
         unitName = unit.name;
         unitFactor = Number(unit.factor);
-      } else {
-        const variant = await tx.productVariant.findUnique({
-          where: { id: item.variantId, tenantId },
-          include: { product: true },
-        });
-        if (variant?.product?.baseUnit) {
-          unitName = variant.product.baseUnit;
-        }
       }
 
       const baseQuantity = computeBaseQuantity(item.qtyOrdered, unitFactor);
@@ -102,6 +128,22 @@ export class PurchaseOrdersService {
     userId?: string,
     ip?: string,
   ) {
+    const hasAnyUnit = dto.items.some((i) => !!i.productUnitId);
+    if (hasAnyUnit) {
+      const isUnitsActive = await this.modulesService.isModuleActiveForTenant(
+        tenantId,
+        "units",
+      );
+      if (!isUnitsActive) {
+        throw new ForbiddenException({
+          code: "MODULE_DISABLED",
+          message:
+            "পরিমাপের একক ও রূপান্তর মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+          moduleKey: "units",
+        });
+      }
+    }
+
     return this.tenantContext.runWithTenant(tenantId, async (tx) => {
       const poNumber =
         dto.poNumber || (await this.generatePoNumber(tenantId, tx));

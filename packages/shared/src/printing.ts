@@ -5,6 +5,8 @@
  * text mode for high-speed English printing, and conditional cash drawer kick.
  */
 
+import { formatUnitNameDisplay } from "./units.js";
+
 export interface ReceiptItem {
   name: string;
   sku?: string;
@@ -214,8 +216,8 @@ export function encodeReceiptText(
   // Items
   for (const item of receipt.items) {
     const nameLine = item.name + (item.size ? ` (${item.size})` : "");
-    const showUnit = item.unitName && item.unitName.toLowerCase() !== "pcs" && item.unitName !== "পিস";
-    const unitSuffix = showUnit ? ` ${item.unitName}` : "";
+    const displayUnit = formatUnitNameDisplay(item.unitName);
+    const unitSuffix = displayUnit ? ` ${displayUnit}` : "";
     const qtyRateTotal = `${item.quantity}${unitSuffix} x ${formatTaka(item.unitPriceMinor)}   ${formatTaka(item.totalMinor)}`;
 
     if (settings.paperWidth === "58mm") {

@@ -372,7 +372,8 @@ describe("ESCPOS Thermal Receipt Printing Engine", () => {
       const output = encodeReceiptText(chemicalReceipt, { paperWidth: "80mm" });
       const text = Buffer.from(output).toString("utf8");
       expect(text).toContain("2 ড্রাম x 18,000.00");
-      expect(text).toContain("2.5 kg x 120.00");
+      expect(text).toContain("2.5 কেজি x 120.00");
+      expect(text).not.toContain("2.5 kg");
     });
   });
 });

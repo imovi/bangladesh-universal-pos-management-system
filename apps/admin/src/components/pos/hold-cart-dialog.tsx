@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { HeldCart, StoredCart } from "@/lib/pos/pos-storage";
+import { formatUnitNameDisplay } from "@universal-pos/shared";
 import { X, PauseCircle, PlayCircle, Trash2, Clock } from "lucide-react";
 
 interface HoldCartDialogProps {
@@ -135,7 +136,7 @@ export function HoldCartDialog({
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold text-xs truncate">{hc.label}</div>
                         <div className="text-[10px] text-muted-foreground truncate mt-0.5">
-                          {hc.items.map((it) => `${it.quantity}${it.unitName && it.unitName.toLowerCase() !== "pcs" && it.unitName !== "পিস" ? ` ${it.unitName}` : ""} × ${it.name}`).join(", ")}
+                          {hc.items.map((it) => `${it.quantity}${formatUnitNameDisplay(it.unitName) ? ` ${formatUnitNameDisplay(it.unitName)}` : ""} × ${it.name}`).join(", ")}
                         </div>
                         <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono mt-0.5">
                           <Clock className="h-3 w-3" />

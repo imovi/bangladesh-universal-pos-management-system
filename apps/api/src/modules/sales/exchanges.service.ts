@@ -28,6 +28,8 @@ import {
   generateReturnNumber,
   generateInvoiceNumber,
 } from "./returns-common.helper.js";
+import { resolveSaleLineUnit } from "./sale-line-unit.helper.js";
+import { ModulesService } from "../modules/modules.service.js";
 
 @Injectable()
 export class ExchangesService {
@@ -36,6 +38,7 @@ export class ExchangesService {
     private readonly systemDb: SystemDbService,
     private readonly inventoryService: InventoryService,
     private readonly auditService: AuditService,
+    private readonly modulesService: ModulesService,
   ) {}
 
   private async getTenantSettings(tenantId: string) {
@@ -62,6 +65,18 @@ export class ExchangesService {
 
     const { pricesIncludeTax, timeZone, returnWindowDays } =
       await this.getTenantSettings(tenantId);
+
+    const hasAnyUnit = dto.newItems.some((i: any) => !!i.productUnitId);
+    if (hasAnyUnit) {
+      const isUnitsActive = await this.modulesService.isModuleActiveForTenant(tenantId, "units");
+      if (!isUnitsActive) {
+        throw new ForbiddenException({
+          code: "MODULE_DISABLED",
+          message: "পরিমাপের একক ও রূপান্তর মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+          moduleKey: "units",
+        });
+      }
+    }
 
     return this.tenantContext.runWithTenant(tenantId, async (tx) => {
       // 1. Idempotency Check
@@ -257,21 +272,34 @@ export class ExchangesService {
       }
 
       // 6. Calculate new sale items
-      const hasAnyUnit = dto.newItems.some((i: any) => !!i.productUnitId);
       const newVariants = await tx.productVariant.findMany({
         where: { id: { in: dto.newItems.map((i) => i.variantId) }, tenantId },
         include: {
-          product: { include: { taxClass: true } },
+          product: {
+            include: {
+              taxClass: true,
+              ...(hasAnyUnit ? { units: true } : {}),
+            },
+          },
           ...(hasAnyUnit ? { unitPrices: true } : {}),
         },
       });
       const newVariantMap = new Map(newVariants.map((v) => [v.id, v]));
 
-      const newUnitIds = dto.newItems.map((i: any) => i.productUnitId).filter(Boolean) as string[];
-      const newUnits = newUnitIds.length > 0
-        ? await tx.productUnit.findMany({ where: { id: { in: newUnitIds }, tenantId } })
-        : [];
-      const newUnitMap = new Map(newUnits.map((u) => [u.id, u]));
+      const unitIds = [
+        ...new Set(
+          dto.newItems
+            .map((i: any) => i.productUnitId)
+            .filter(Boolean) as string[],
+        ),
+      ];
+      const units =
+        unitIds.length > 0
+          ? await tx.productUnit.findMany({
+              where: { id: { in: unitIds }, tenantId },
+            })
+          : [];
+      const unitMap = new Map(units.map((u) => [u.id, u]));
 
       const defaultTax = await tx.taxClass.findFirst({ where: { tenantId, isDefault: true } });
       const defaultTaxRateBp = defaultTax?.rateBp ?? 0;
@@ -286,23 +314,10 @@ export class ExchangesService {
             message: `Variant ${it.variantId} or its product is inactive or not found`,
           });
         }
-        let unitPriceMinor = v.priceMinor;
-        let unitName = "pcs";
-        let unitFactor = 1;
-        if (it.productUnitId) {
-          const unit = newUnitMap.get(it.productUnitId);
-          if (unit) {
-            unitName = unit.name;
-            unitFactor = Number(unit.factor);
-            const overridePrice = v.unitPrices.find((up) => up.productUnitId === unit.id);
-            if (overridePrice) {
-              unitPriceMinor = overridePrice.priceMinor;
-            } else {
-              unitPriceMinor = BigInt(Math.round(Number(v.priceMinor) * unitFactor));
-            }
-          }
-        }
-        const baseQuantity = computeBaseQuantity(it.quantity, unitFactor);
+        const resolvedUnit = resolveSaleLineUnit(it, v, { isOffline: false, unitMap });
+        const { unitName, unitFactor, baseQuantity } = resolvedUnit;
+        let unitPriceMinor = resolvedUnit.catalogPriceMinor;
+
         lineUnitSnapshots.push({
           productUnitId: it.productUnitId || null,
           unitName,

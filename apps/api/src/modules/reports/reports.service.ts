@@ -2,7 +2,13 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { TenantContextService } from "../../common/database/tenant-context.service.js";
 import { SystemDbService } from "../../common/database/system-db.service.js";
-import { calculateShiftCashTotals, parseDateFilterRange, formatBusinessDate } from "@universal-pos/shared";
+import {
+  calculateShiftCashTotals,
+  parseDateFilterRange,
+  formatBusinessDate,
+  roundHalfUp,
+  parseQuantityThousandths,
+} from "@universal-pos/shared";
 
 export interface ReportDateFilter {
   branchId?: string;
@@ -199,9 +205,9 @@ export class ReportsService {
           variantName: variantOptions,
           qty: 0,
           rev: 0n,
-          baseUnit: (it.variant.product as any).baseUnit || "pcs",
+          baseUnit: it.variant.product.baseUnit || "pcs",
         };
-        entry.qty += Number((it as any).baseQuantity ?? it.quantity);
+        entry.qty += Number(it.baseQuantity);
         entry.rev += it.totalMinor;
         map.set(vId, entry);
       }
@@ -235,7 +241,7 @@ export class ReportsService {
         const catName = cat?.name || "Uncategorized";
         const entry = map.get(catId) || { categoryId: catId, categoryName: catName, totalRevenueMinor: 0, itemsCount: 0 };
         entry.totalRevenueMinor += Number(it.totalMinor);
-        entry.itemsCount += Number(it.quantity);
+        entry.itemsCount += Number(it.baseQuantity);
         map.set(catId, entry);
       }
       return Array.from(map.values());
@@ -257,7 +263,7 @@ export class ReportsService {
         const bName = br?.name || "Unbranded";
         const entry = map.get(bId) || { brandId: bId, brandName: bName, totalRevenueMinor: 0, itemsCount: 0 };
         entry.totalRevenueMinor += Number(it.totalMinor);
-        entry.itemsCount += Number(it.quantity);
+        entry.itemsCount += Number(it.baseQuantity);
         map.set(bId, entry);
       }
       return Array.from(map.values());
@@ -279,7 +285,7 @@ export class ReportsService {
         const cName = col?.name || "Uncollected";
         const entry = map.get(cId) || { collectionId: cId, collectionName: cName, totalRevenueMinor: 0, itemsCount: 0 };
         entry.totalRevenueMinor += Number(it.totalMinor);
-        entry.itemsCount += Number(it.quantity);
+        entry.itemsCount += Number(it.baseQuantity);
         map.set(cId, entry);
       }
       return Array.from(map.values());
@@ -305,7 +311,7 @@ export class ReportsService {
 
       const cells = product.variants.map((v) => {
         const stockQty = v.stockLevels.reduce((s, sl) => s + Number(sl.qty), 0);
-        const qtySold = v.saleItems.reduce((s, si) => s + Number((si as any).baseQuantity ?? si.quantity), 0);
+        const qtySold = v.saleItems.reduce((s, si) => s + Number(si.baseQuantity), 0);
         const optMap: Record<string, string> = {};
         for (const ov of v.optionValues) {
           if (ov.optionValue?.option) {
@@ -336,7 +342,10 @@ export class ReportsService {
       let cogsMinor = 0n;
       for (const it of items) {
         revenueMinor += it.totalMinor;
-        cogsMinor += BigInt(Math.round(Number(it.unitCostMinor) * Number((it as any).baseQuantity ?? it.quantity)));
+        cogsMinor += roundHalfUp(
+          BigInt(it.unitCostMinor) * parseQuantityThousandths(Number(it.baseQuantity)),
+          1000n,
+        );
       }
 
       let returnedRevenueMinor = 0n;
@@ -344,7 +353,10 @@ export class ReportsService {
       for (const ri of returnItems) {
         returnedRevenueMinor += ri.totalRefundMinor;
         if (ri.condition === "resellable") {
-          returnedCogsMinor += BigInt(Math.round(Number(ri.saleItem.unitCostMinor) * Number((ri as any).baseQuantity ?? ri.quantity)));
+          returnedCogsMinor += roundHalfUp(
+            BigInt(ri.saleItem.unitCostMinor) * parseQuantityThousandths(Number(ri.baseQuantity)),
+            1000n,
+          );
         }
       }
 
@@ -375,7 +387,7 @@ export class ReportsService {
       const items = stockLevels.map((sl) => {
         const qty = Number(sl.qty);
         const cost = sl.variant.costMinor;
-        const val = BigInt(Math.round(qty)) * cost;
+        const val = roundHalfUp(cost * parseQuantityThousandths(qty), 1000n);
         totalValuationMinor += val;
         totalQty += qty;
         return {
@@ -601,7 +613,7 @@ export class ReportsService {
           if (filter.productId && item.saleItem.variant.product.id !== filter.productId) continue;
 
           returnIncludedInFilter = true;
-          const qty = Math.round(Number(item.quantity));
+          const qty = Number(item.baseQuantity);
           const refund = BigInt(item.totalRefundMinor);
 
           totalRefundMinor += refund;
@@ -668,7 +680,7 @@ export class ReportsService {
         const pId = si.variant.productId;
         const pName = si.variant.product.name;
         const curr = productSalesMap.get(pId) || { productId: pId, productName: pName, soldUnits: 0 };
-        curr.soldUnits += Math.round(Number((si as any).baseQuantity ?? si.quantity));
+        curr.soldUnits += Number(si.baseQuantity);
         productSalesMap.set(pId, curr);
       }
 
@@ -777,13 +789,16 @@ export class ReportsService {
       const items: any[] = [];
 
       for (const ri of damagedReturnItems) {
-        const qty = Math.round(Number(ri.quantity));
+        const baseQty = Number(ri.baseQuantity);
         const unitCost = BigInt(ri.saleItem.unitCostMinor || ri.variant.costMinor || 0);
-        const loss = unitCost * BigInt(qty);
+        const loss = roundHalfUp(
+          unitCost * parseQuantityThousandths(baseQty),
+          1000n,
+        );
 
-        totalDamagedUnits += qty;
+        totalDamagedUnits += baseQty;
         totalLossMinor += loss;
-        saleReturnDamagedUnits += qty;
+        saleReturnDamagedUnits += baseQty;
         saleReturnDamagedLossMinor += loss;
 
         items.push({
@@ -793,7 +808,7 @@ export class ReportsService {
           productName: ri.variant.product.name,
           variantSku: ri.variant.sku,
           movementType: "sale_return_damaged",
-          quantity: qty,
+          quantity: baseQty,
           unitCostMinor: Number(unitCost),
           totalLossMinor: Number(loss),
           reason: ri.saleReturn.reason || "Customer damaged return",
@@ -807,7 +822,10 @@ export class ReportsService {
         if (sent > received) {
           const lossQty = sent - received;
           const unitCost = BigInt(ti.variant.costMinor || 0);
-          const loss = unitCost * BigInt(lossQty);
+          const loss = roundHalfUp(
+            unitCost * parseQuantityThousandths(lossQty),
+            1000n,
+          );
 
           totalDamagedUnits += lossQty;
           totalLossMinor += loss;
@@ -949,7 +967,7 @@ export class ReportsService {
           entry.salesSet.add(s.id);
           entry.discountGivenMinor += s.billPromotionDiscountMinor;
           for (const it of s.items) {
-            entry.unitsSold += Number((it as any).baseQuantity ?? it.quantity);
+            entry.unitsSold += Number(it.baseQuantity);
             entry.grossMinor += it.subtotalMinor;
           }
         }
@@ -973,7 +991,7 @@ export class ReportsService {
               promoMap.set(it.promotionId, entry);
             }
             entry.salesSet.add(s.id);
-            entry.unitsSold += Number((it as any).baseQuantity ?? it.quantity);
+            entry.unitsSold += Number(it.baseQuantity);
             entry.grossMinor += it.subtotalMinor;
             entry.discountGivenMinor += it.promotionDiscountMinor;
           }
@@ -994,7 +1012,7 @@ export class ReportsService {
           daily.discountGivenMinor += s.billPromotionDiscountMinor;
           for (const it of s.items) {
             if (it.promotionId || s.billPromotionId) {
-              daily.unitsSold += Number((it as any).baseQuantity ?? it.quantity);
+              daily.unitsSold += Number(it.baseQuantity);
               daily.grossMinor += it.subtotalMinor;
             }
             if (it.promotionId) {
@@ -1008,7 +1026,7 @@ export class ReportsService {
         const promoId = ri.saleItem.promotionId || ri.saleReturn.sale?.billPromotionId;
         if (promoId && promoMap.has(promoId)) {
           const entry = promoMap.get(promoId)!;
-          entry.returnUnits += Number((ri as any).baseQuantity ?? ri.quantity);
+          entry.returnUnits += Number(ri.baseQuantity);
           entry.returnRefundMinor += ri.totalRefundMinor;
         }
       }

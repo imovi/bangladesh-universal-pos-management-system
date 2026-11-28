@@ -32,6 +32,26 @@ export function getBaseUnit(code: string): BaseUnitDefinition | undefined {
 }
 
 /**
+ * Formats a unit name for customer-facing display (receipts, cart, hold dialog).
+ * - "pcs", "piece", "পিস" -> "" (fashion products display no unit)
+ * - Base unit code from BASE_UNITS ("kg", "l", etc.) -> Bengali name ("কেজি", "লিটার")
+ * - Custom unit name (e.g. "ড্রাম", "ক্যান") -> printed as-is
+ */
+export function formatUnitNameDisplay(unitName?: string | null): string {
+  if (!unitName) return "";
+  const trimmed = unitName.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "pcs" || lower === "piece" || trimmed === "পিস") {
+    return "";
+  }
+  const base = getBaseUnit(lower);
+  if (base) {
+    return base.nameBn;
+  }
+  return trimmed;
+}
+
+/**
  * Computes base quantity in integer thousandths (DECIMAL(14,3)) rounded half up.
  * baseQuantity = quantity * factor
  */

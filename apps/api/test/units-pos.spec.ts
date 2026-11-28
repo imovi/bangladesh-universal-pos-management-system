@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, Prisma } from "@prisma/client";
+import { Decimal } from "@prisma/client/runtime/library";
 import { INestApplication } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import request from "supertest";
@@ -46,6 +47,13 @@ describe("Phase 2.1 Units and POS Business Logic Tests", () => {
 
   let chemicalRegisterId: string;
   let chemicalShiftId: string;
+  let fashionRegisterId: string;
+  let fashionShiftId: string;
+  let fashionShirtProduct: any;
+  let fashionShirtVariant: any;
+  let fashionSaleId: string;
+  let fashionSaleItemId: string;
+  let fashionSupplierId: string;
 
   // Products
   let hclProduct: any;
@@ -169,11 +177,76 @@ describe("Phase 2.1 Units and POS Business Logic Tests", () => {
         email: "owner@fashionout.com",
         tenantId: fashionTenant.tenantId,
         roles: ["Owner"],
-        permissions: ["tenant.read", "catalog.create", "sale.create", "inventory.view"],
+        permissions: ["*"],
         isOwner: true,
       },
       { secret: accessSecret, expiresIn: "1h" },
     );
+
+    // 2b. Register & Shift for Fashion Tenant
+    const fRegRes = await request(app.getHttpServer())
+      .post("/api/v1/registers")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .send({
+        branchId: fashionTenant.branchId,
+        name: "Fashion Register",
+        code: "FREG01",
+      });
+    fashionRegisterId = fRegRes.body.data.id;
+
+    const fShiftRes = await request(app.getHttpServer())
+      .post("/api/v1/shifts/open")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .send({
+        registerId: fashionRegisterId,
+        branchId: fashionTenant.branchId,
+        openingCashMinor: 50000,
+      });
+    fashionShiftId = fShiftRes.body.data.id;
+
+    // 2c. Product & Completed Sale for Fashion Tenant
+    fashionShirtProduct = await productsService.create(
+      fashionTenant.tenantId,
+      {
+        name: "কটন শার্ট",
+        sku: "FASH-SHIRT",
+        priceMinor: 100000,
+        costMinor: 60000,
+      },
+      fashionTenant.ownerId,
+    );
+    fashionShirtVariant = fashionShirtProduct.variants[0];
+
+    fashionSaleId = uuidv7();
+    const fSaleRes = await request(app.getHttpServer())
+      .post("/api/v1/sales")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .set("Idempotency-Key", fashionSaleId)
+      .send({
+        id: fashionSaleId,
+        shiftId: fashionShiftId,
+        branchId: fashionTenant.branchId,
+        expectedTotalMinor: 100000,
+        items: [
+          {
+            variantId: fashionShirtVariant.id,
+            quantity: 1,
+            priceMinor: 100000,
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 100000 }],
+      });
+    fashionSaleItemId = fSaleRes.body.data.items[0].id;
+
+    const fSup = await suppliersService.create(
+      fashionTenant.tenantId,
+      {
+        name: "Fashion Mill Ltd",
+        phone: "+8801700000099",
+      },
+      fashionTenant.ownerId,
+    );
+    fashionSupplierId = fSup.id;
 
     // 3. Register & Shift for Chemical Tenant
     const regRes = await request(app.getHttpServer())
@@ -323,7 +396,7 @@ describe("Phase 2.1 Units and POS Business Logic Tests", () => {
       chemicalTenant.ownerId,
     );
     supplierId = sup.id;
-  });
+  }, 60000);
 
   afterAll(async () => {
     await app?.close();
@@ -898,5 +971,468 @@ describe("Phase 2.1 Units and POS Business Logic Tests", () => {
     // 1 free can = 22,500 minor
     expect(b2g1Result.totalDiscountMinor).toBe(22500n);
     expect(b2g1Result.totalMinor).toBe(45000n); // 3 cans price (67,500) - 22,500 = 45,000 minor
+  });
+
+  // Section 3 Review Tests
+  // Test 14: Fashion tenant (units off): online sale with a productUnitId -> 403 MODULE_DISABLED. Same for PO, GR, exchange.
+  it("Test 14: fashion tenant (units off): online sale with productUnitId returns 403 MODULE_DISABLED, same for po, gr, exchange", async () => {
+    // 14a: Sale create with productUnitId
+    const saleId = uuidv7();
+    const resSale = await request(app.getHttpServer())
+      .post("/api/v1/sales")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .set("Idempotency-Key", saleId)
+      .send({
+        id: saleId,
+        shiftId: fashionShiftId,
+        branchId: fashionTenant.branchId,
+        expectedTotalMinor: 1000,
+        items: [
+          {
+            variantId: fashionShirtVariant.id,
+            productUnitId: hclDrumUnit.id,
+            quantity: 1,
+            unitPriceMinor: 1000,
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 1000 }],
+      });
+
+    expect(resSale.status).toBe(403);
+    expect(resSale.body.error?.code).toBe("MODULE_DISABLED");
+
+    // 14b: Purchase order create with productUnitId
+    const resPo = await request(app.getHttpServer())
+      .post("/api/v1/purchase-orders")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .send({
+        supplierId: fashionSupplierId,
+        branchId: fashionTenant.branchId,
+        items: [
+          {
+            variantId: fashionShirtVariant.id,
+            productUnitId: hclDrumUnit.id,
+            qtyOrdered: 1,
+            unitCostMinor: 1000,
+          },
+        ],
+      });
+
+    expect(resPo.status).toBe(403);
+    expect(resPo.body.error?.code).toBe("MODULE_DISABLED");
+
+    // 14c: Goods receipt create with productUnitId
+    const resGr = await request(app.getHttpServer())
+      .post("/api/v1/goods-receipts")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .send({
+        supplierId: fashionSupplierId,
+        branchId: fashionTenant.branchId,
+        items: [
+          {
+            variantId: fashionShirtVariant.id,
+            productUnitId: hclDrumUnit.id,
+            qtyReceived: 1,
+            unitCostMinor: 1000,
+          },
+        ],
+      });
+
+    expect(resGr.status).toBe(403);
+    expect(resGr.body.error?.code).toBe("MODULE_DISABLED");
+
+    // 14d: Exchange create with productUnitId in newItems
+    const exchangeId = uuidv7();
+    const resExchange = await request(app.getHttpServer())
+      .post("/api/v1/sales/exchange")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .set("Idempotency-Key", exchangeId)
+      .send({
+        id: exchangeId,
+        shiftId: fashionShiftId,
+        branchId: fashionTenant.branchId,
+        originalSaleId: fashionSaleId,
+        returnItems: [
+          {
+            saleItemId: fashionSaleItemId,
+            quantity: 1,
+            condition: "resellable",
+          },
+        ],
+        newItems: [
+          {
+            variantId: fashionShirtVariant.id,
+            productUnitId: hclDrumUnit.id,
+            quantity: 1,
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 1000 }],
+      });
+
+    expect(resExchange.status).toBe(403);
+    expect(resExchange.body.error?.code).toBe("MODULE_DISABLED");
+  });
+
+  // Test 15: Chemical tenant: offline sale with a unit, then turn units off for the tenant, then sync -> accepted with flag MODULE_DISABLED_AT_SYNC, and stock goes down by baseQuantity
+  it("Test 15: chemical tenant: offline sale with unit synced after units disabled accepted with MODULE_DISABLED_AT_SYNC flag", async () => {
+    const saleId = uuidv7();
+    const stockBefore = await getStock(chemicalTenant.tenantId, hclVariant.id, chemicalTenant.branchId);
+
+    // Turn units off for chemical tenant
+    await adminPrisma.featureFlag.updateMany({
+      where: { tenantId: chemicalTenant.tenantId, key: "module.units" },
+      data: { enabled: false },
+    });
+
+    try {
+      const offlineSalePayload = {
+        id: saleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        isOffline: true,
+        invoiceNumber: "REG01-O-261128-0099",
+        occurredAt: new Date(Date.now() - 3600000).toISOString(),
+        expectedTotalMinor: 850000,
+        items: [
+          {
+            variantId: hclVariant.id,
+            productUnitId: hclDrumUnit.id,
+            quantity: 1, // 1 drum = 200 L
+            unitPriceMinor: 850000,
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 850000 }],
+      };
+
+      const res = await request(app.getHttpServer())
+        .post("/api/v1/sales")
+        .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+        .set("Idempotency-Key", saleId)
+        .send(offlineSalePayload);
+
+      expect(res.status).toBe(201);
+      const stockAfter = await getStock(chemicalTenant.tenantId, hclVariant.id, chemicalTenant.branchId);
+      expect(stockAfter).toBe(stockBefore - 200);
+
+      // Verify SaleReviewFlag MODULE_DISABLED_AT_SYNC
+      const flags = await adminPrisma.saleReviewFlag.findMany({
+        where: { saleId, flag: "MODULE_DISABLED_AT_SYNC" },
+      });
+      expect(flags.length).toBe(1);
+    } finally {
+      // Re-enable units for chemical tenant
+      await adminPrisma.featureFlag.updateMany({
+        where: { tenantId: chemicalTenant.tenantId, key: "module.units" },
+        data: { enabled: true },
+      });
+    }
+  });
+
+  // Test 16: Purchase order line for caustic soda with the HCl drum unit -> 400 UNIT_PRODUCT_MISMATCH. Same for goods receipt.
+  it("Test 16: purchase order and goods receipt for caustic soda with HCl drum unit returns 400 UNIT_PRODUCT_MISMATCH", async () => {
+    // 16a: PO
+    const resPo = await request(app.getHttpServer())
+      .post("/api/v1/purchase-orders")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .send({
+        branchId: chemicalTenant.branchId,
+        supplierId,
+        items: [
+          {
+            variantId: csVariant.id,
+            productUnitId: hclDrumUnit.id, // Mismatched unit!
+            qtyOrdered: 1,
+            unitCostMinor: 1000,
+          },
+        ],
+      });
+
+    expect(resPo.status).toBe(400);
+    expect(resPo.body.error?.code).toBe("UNIT_PRODUCT_MISMATCH");
+
+    // 16b: Goods Receipt
+    const resGr = await request(app.getHttpServer())
+      .post("/api/v1/goods-receipts")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .send({
+        branchId: chemicalTenant.branchId,
+        supplierId,
+        items: [
+          {
+            variantId: csVariant.id,
+            productUnitId: hclDrumUnit.id, // Mismatched unit!
+            qtyReceived: 1,
+            unitCostMinor: 1000,
+          },
+        ],
+      });
+
+    expect(resGr.status).toBe(400);
+    expect(resGr.body.error?.code).toBe("UNIT_PRODUCT_MISMATCH");
+  });
+
+  // Test 17: Goods receipt line whose PO item is another variant -> 400 PO_ITEM_VARIANT_MISMATCH
+  it("Test 17: goods receipt line whose PO item is another variant returns 400 PO_ITEM_VARIANT_MISMATCH", async () => {
+    // Create PO for HCl
+    const poRes = await request(app.getHttpServer())
+      .post("/api/v1/purchase-orders")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .send({
+        branchId: chemicalTenant.branchId,
+        supplierId,
+        items: [
+          {
+            variantId: hclVariant.id,
+            qtyOrdered: 10,
+            unitCostMinor: 3000,
+          },
+        ],
+      });
+    expect(poRes.status).toBe(201);
+    const poItemId = poRes.body.data.items[0].id;
+
+    // Receive goods receipt with csVariant for the HCl PO item
+    const grRes = await request(app.getHttpServer())
+      .post("/api/v1/goods-receipts")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .send({
+        branchId: chemicalTenant.branchId,
+        supplierId,
+        purchaseOrderId: poRes.body.data.id,
+        items: [
+          {
+            variantId: csVariant.id, // Mismatched variant vs PO item!
+            purchaseOrderItemId: poItemId,
+            qtyReceived: 5,
+            unitCostMinor: 9000,
+          },
+        ],
+      });
+
+    expect(grRes.status).toBe(400);
+    expect(grRes.body.error?.code).toBe("PO_ITEM_VARIANT_MISMATCH");
+  });
+
+  // Test 18: Exchange new line validations: unknown unit -> 400, mismatched product -> 400, decimal on integer -> 400, 1 can HCl -> price ৳225, stock -5
+  it("Test 18: exchange new line unit validations: unknown unit -> 400, mismatched product -> 400, decimal on integer product -> 400, valid can -> price ৳225, stock -5", async () => {
+    // Create original sale to exchange against
+    const origSaleId = uuidv7();
+    const origSaleRes = await request(app.getHttpServer())
+      .post("/api/v1/sales")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", origSaleId)
+      .send({
+        id: origSaleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        expectedTotalMinor: 30000,
+        items: [
+          {
+            variantId: csVariant.id,
+            quantity: 2.5,
+            unitPriceMinor: 12000,
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 30000 }],
+      });
+    expect(origSaleRes.status).toBe(201);
+    const origSaleItemId = origSaleRes.body.data.items[0].id;
+
+    // 18a: Unknown productUnitId -> 400 UNIT_NOT_FOUND
+    const fakeUnitId = uuidv7();
+    const exId1 = uuidv7();
+    const resUnknown = await request(app.getHttpServer())
+      .post("/api/v1/sales/exchange")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", exId1)
+      .send({
+        id: exId1,
+        originalSaleId: origSaleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        returnItems: [{ saleItemId: origSaleItemId, quantity: 1, condition: "resellable" }],
+        newItems: [{ variantId: hclVariant.id, productUnitId: fakeUnitId, quantity: 1 }],
+        payments: [{ paymentMethod: "cash", amountMinor: 10000 }],
+      });
+    expect(resUnknown.status).toBe(400);
+    expect(resUnknown.body.error?.code).toBe("UNIT_NOT_FOUND");
+
+    // 18b: Unit of another product -> 400 UNIT_PRODUCT_MISMATCH
+    const exId2 = uuidv7();
+    const resMismatch = await request(app.getHttpServer())
+      .post("/api/v1/sales/exchange")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", exId2)
+      .send({
+        id: exId2,
+        originalSaleId: origSaleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        returnItems: [{ saleItemId: origSaleItemId, quantity: 1, condition: "resellable" }],
+        newItems: [{ variantId: csVariant.id, productUnitId: hclDrumUnit.id, quantity: 1 }],
+        payments: [{ paymentMethod: "cash", amountMinor: 10000 }],
+      });
+    expect(resMismatch.status).toBe(400);
+    expect(resMismatch.body.error?.code).toBe("UNIT_PRODUCT_MISMATCH");
+
+    // 18c: 1.5 Distilled water (allowDecimalQty: false) -> 400 DECIMAL_QTY_NOT_ALLOWED
+    const exId3 = uuidv7();
+    const resDecimal = await request(app.getHttpServer())
+      .post("/api/v1/sales/exchange")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", exId3)
+      .send({
+        id: exId3,
+        originalSaleId: origSaleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        returnItems: [{ saleItemId: origSaleItemId, quantity: 1, condition: "resellable" }],
+        newItems: [{ variantId: dwVariant.id, quantity: 1.5, unitPriceMinor: 3000 }],
+        payments: [{ paymentMethod: "cash", amountMinor: 10000 }],
+      });
+    expect(resDecimal.status).toBe(400);
+    expect(resDecimal.body.error?.code).toBe("DECIMAL_QTY_NOT_ALLOWED");
+
+    // 18d: 1 can of HCl -> price ৳225 (22500 minor), stock -5 liters
+    const stockHclBefore = await getStock(chemicalTenant.tenantId, hclVariant.id, chemicalTenant.branchId);
+    const exId4 = uuidv7();
+    const resValid = await request(app.getHttpServer())
+      .post("/api/v1/sales/exchange")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", exId4)
+      .send({
+        id: exId4,
+        originalSaleId: origSaleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        returnItems: [{ saleItemId: origSaleItemId, quantity: 1, condition: "resellable" }], // refund ৳120 = 12000
+        newItems: [
+          {
+            variantId: hclVariant.id,
+            productUnitId: hclCanUnit.id,
+            quantity: 1, // 1 can = 5 L, derived price ৳225 = 22500
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 10500 }], // difference = 22500 - 12000 = 10500
+      });
+
+    expect(resValid.status).toBe(201);
+    const exchangeSale = resValid.body.data.sale;
+    expect(exchangeSale.items[0].unitPriceMinor).toBe(22500);
+    const stockHclAfter = await getStock(chemicalTenant.tenantId, hclVariant.id, chemicalTenant.branchId);
+    expect(stockHclAfter).toBe(stockHclBefore - 5);
+  });
+
+  // Test 19: Damaged return of 1 HCl drum -> loss report shows 200 liters and loss = 200 * liter cost
+  it("Test 19: damaged return of 1 HCl drum -> loss report shows 200 liters and loss = 200 * liter cost", async () => {
+    // 1. Sell 1 drum HCl (factor 200)
+    const saleId = uuidv7();
+    const saleRes = await request(app.getHttpServer())
+      .post("/api/v1/sales")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", saleId)
+      .send({
+        id: saleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        expectedTotalMinor: 850000,
+        items: [
+          {
+            variantId: hclVariant.id,
+            productUnitId: hclDrumUnit.id,
+            quantity: 1,
+            unitPriceMinor: 850000,
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 850000 }],
+      });
+    expect(saleRes.status).toBe(201);
+    const saleItemId = saleRes.body.data.items[0].id;
+    const unitCostMinor = BigInt(saleRes.body.data.items[0].unitCostMinor || 3000); // ৳30/L opening cost
+
+    // 2. Return as damaged
+    const retId = uuidv7();
+    const retRes = await request(app.getHttpServer())
+      .post(`/api/v1/sales/${saleId}/returns`)
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", retId)
+      .send({
+        id: retId,
+        originalSaleId: saleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        reason: "Drum punctured during delivery",
+        refundMethod: "cash",
+        items: [
+          {
+            saleItemId,
+            quantity: 1, // 1 drum damaged
+            condition: "damaged",
+          },
+        ],
+      });
+    expect(retRes.status).toBe(201);
+
+    // 3. Query damaged stock report
+    const repRes = await request(app.getHttpServer())
+      .get("/api/v1/reports/damaged-stock")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`);
+
+    expect(repRes.status).toBe(200);
+    const data = repRes.body.data;
+    const damagedItem = data.items.find((it: any) => it.referenceId === retRes.body.data.returnNumber);
+    expect(damagedItem).toBeDefined();
+    // Must be 200 liters, not 1!
+    expect(damagedItem.quantity).toBe(200);
+    expect(damagedItem.totalLossMinor).toBe(Number(unitCostMinor * 200n));
+  });
+
+  // Test 20: Creating a sale item without baseQuantity through Prisma -> fails with a database error, not 1
+  it("Test 20: creating a sale item without baseQuantity through Prisma fails with a database error, not 1", async () => {
+    // 1. Create a valid sale via API to get a valid parent sale record
+    const saleId = uuidv7();
+    const res = await request(app.getHttpServer())
+      .post("/api/v1/sales")
+      .set("Authorization", `Bearer ${chemicalOwnerToken}`)
+      .set("Idempotency-Key", saleId)
+      .send({
+        id: saleId,
+        shiftId: chemicalShiftId,
+        branchId: chemicalTenant.branchId,
+        expectedTotalMinor: 12000,
+        items: [
+          {
+            variantId: csVariant.id,
+            quantity: 1,
+            unitPriceMinor: 12000,
+          },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 12000 }],
+      });
+    expect(res.status).toBe(201);
+
+    // 2. Direct Prisma saleItem.create without baseQuantity MUST fail with NOT NULL / DB error (since default was dropped)
+    let err: any = null;
+    try {
+      await (adminPrisma as any).saleItem.create({
+        data: {
+          id: uuidv7(),
+          tenantId: chemicalTenant.tenantId,
+          saleId,
+          variantId: csVariant.id,
+          unitPriceMinor: 12000n,
+          unitCostMinor: 6000n,
+          quantity: new Decimal(1),
+          subtotalMinor: 12000n,
+          totalMinor: 12000n,
+        },
+      });
+    } catch (e) {
+      err = e;
+    }
+
+    expect(err).toBeDefined();
+    // Prisma / postgres NOT NULL violation without default
+    expect(err.message || String(err)).toMatch(/baseQuantity|base_quantity|null value/i);
   });
 });

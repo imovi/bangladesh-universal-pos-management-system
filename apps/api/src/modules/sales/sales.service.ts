@@ -28,6 +28,8 @@ import {
 import { validateDiscountsNonNegative, enforceDiscountAndOverrideLimits } from "./sales-discount.helper.js";
 import { computeSalePayloadHash, matchesSalePayload } from "./sales-hash.helper.js";
 import { CustomersService } from "../shifts/customers.service.js";
+import { resolveSaleLineUnit } from "./sale-line-unit.helper.js";
+import { ModulesService } from "../modules/modules.service.js";
 
 @Injectable()
 export class SalesService {
@@ -37,6 +39,7 @@ export class SalesService {
     private readonly inventoryService: InventoryService,
     private readonly systemDb: SystemDbService,
     private readonly customersService: CustomersService,
+    private readonly modulesService: ModulesService,
   ) {}
 
   private async generateInvoiceNumber(
@@ -87,6 +90,7 @@ export class SalesService {
     user?: { isOwner?: boolean; permissions?: string[] },
     isOffline = false,
     catalogVersion?: string,
+    unitMap?: Map<string, any>,
   ) {
     const canOverride = Boolean(
       user?.isOwner ||
@@ -108,66 +112,12 @@ export class SalesService {
         }
       }
 
-      let unitName = v?.product?.baseUnit || "pcs";
-      let unitFactor = 1;
-      let catalogPrice = v ? v.priceMinor : 0n;
+      const resolvedUnit = resolveSaleLineUnit(it, v, { isOffline, unitMap });
+      priceFlags.push(...resolvedUnit.priceFlags);
 
-      if (it.productUnitId) {
-        const unit = v?.product?.units?.find((u: any) => u.id === it.productUnitId);
-        if (!unit) {
-          throw new BadRequestException({
-            code: "UNIT_NOT_FOUND",
-            message: "একক পাওয়া যায়নি।",
-          });
-        }
-        if (unit.productId !== v.productId) {
-          throw new BadRequestException({
-            code: "UNIT_PRODUCT_MISMATCH",
-            message: "এককটি এই পণ্যের জন্য প্রযোজ্য নয়।",
-          });
-        }
-
-        if (!isOffline && (!unit.isActive || !unit.isSaleUnit)) {
-          throw new BadRequestException({
-            code: "UNIT_NOT_ACTIVE_FOR_SALE",
-            message: "এককটি বিক্রয়ের জন্য সক্রিয় নয়।",
-          });
-        }
-
-        if (isOffline && (!unit.isActive || !unit.isSaleUnit)) {
-          priceFlags.push({
-            flag: "UNIT_DEACTIVATED",
-            details: {
-              variantId: it.variantId,
-              productUnitId: it.productUnitId,
-              reason: "অফলাইন বিক্রয়ে ব্যবহৃত এককটি পরবর্তীতে নিষ্ক্রিয় বা অনুপলব্ধ করা হয়েছে।",
-            },
-          });
-        }
-
-        unitName = unit.name;
-        unitFactor = Number(unit.factor);
-
-        const override = v.unitPrices?.find((up: any) => up.productUnitId === it.productUnitId);
-        if (override) {
-          catalogPrice = override.priceMinor;
-        } else {
-          catalogPrice = computeUnitDerivedPriceMinor(v.priceMinor, unitFactor);
-        }
-      }
-
-      const baseQuantity = computeBaseQuantity(it.quantity, unitFactor);
-
-      // Validate allowDecimalQty: when false, both quantity and baseQuantity must be whole numbers
-      const isDecimal = !Number.isInteger(Number(it.quantity)) || !Number.isInteger(baseQuantity);
-      if (isDecimal && v?.product && !v.product.allowDecimalQty) {
-        throw new BadRequestException({
-          code: "DECIMAL_QTY_NOT_ALLOWED",
-          message: "এই পণ্যের জন্য ভগ্নাংশ (দশমিক) পরিমাণ গ্রহণযোগ্য নয়।",
-        });
-      }
-
-      let unitPriceMinor = catalogPrice;
+      const { unitName, unitFactor, baseQuantity } = resolvedUnit;
+      let unitPriceMinor = resolvedUnit.catalogPriceMinor;
+      const catalogPrice = resolvedUnit.catalogPriceMinor;
       let priceDiffered = false;
 
       if (it.unitPriceMinor !== undefined) {
@@ -410,19 +360,34 @@ export class SalesService {
     }
     const defaultTax = await tx.taxClass.findFirst({ where: { tenantId, isDefault: true } });
     const hasAnyUnit = dto.items.some((i) => !!i.productUnitId);
-    const variants = await tx.productVariant.findMany({
-      where: { id: { in: dto.items.map((i) => i.variantId) }, tenantId },
-      include: {
-        product: {
-          include: {
-            taxClass: true,
-            ...(hasAnyUnit ? { units: true } : {}),
+    const unitIds = [
+      ...new Set(
+        dto.items
+          .map((i) => i.productUnitId)
+          .filter(Boolean) as string[],
+      ),
+    ];
+    const [variants, units] = await Promise.all([
+      tx.productVariant.findMany({
+        where: { id: { in: dto.items.map((i) => i.variantId) }, tenantId },
+        include: {
+          product: {
+            include: {
+              taxClass: true,
+              ...(hasAnyUnit ? { units: true } : {}),
+            },
           },
+          ...(hasAnyUnit ? { unitPrices: true } : {}),
         },
-        ...(hasAnyUnit ? { unitPrices: true } : {}),
-      },
-    });
-    return { shift, defaultTaxRateBp: defaultTax?.rateBp ?? 0, variants, isShiftClosed };
+      }),
+      unitIds.length > 0
+        ? tx.productUnit.findMany({
+            where: { id: { in: unitIds }, tenantId },
+          })
+        : Promise.resolve([]),
+    ]);
+    const unitMap = new Map(units.map((u) => [u.id, u]));
+    return { shift, defaultTaxRateBp: defaultTax?.rateBp ?? 0, variants, unitMap, isShiftClosed };
   }
 
   private async finalizeSaleOperations(
@@ -497,12 +462,26 @@ export class SalesService {
   ) {
     const payloadHash = computeSalePayloadHash(dto);
     const { pricesIncludeTax, timeZone } = await this.getTenantSettings(tenantId);
+
+    const hasAnyUnit = dto.items.some((i) => !!i.productUnitId);
+    let isUnitsModuleActive = true;
+    if (hasAnyUnit) {
+      isUnitsModuleActive = await this.modulesService.isModuleActiveForTenant(tenantId, "units");
+      if (!isUnitsModuleActive && !dto.isOffline) {
+        throw new ForbiddenException({
+          code: "MODULE_DISABLED",
+          message: "পরিমাপের একক ও রূপান্তর মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+          moduleKey: "units",
+        });
+      }
+    }
+
     try {
       return await this.tenantContext.runWithTenant(tenantId, async (tx) => {
         const duplicate = await this.checkIdempotency(tx, dto.id, tenantId, dto, payloadHash);
         if (duplicate) return duplicate;
 
-        const { shift, defaultTaxRateBp, variants, isShiftClosed } = await this.loadShiftAndVariants(tx, tenantId, dto);
+        const { shift, defaultTaxRateBp, variants, unitMap, isShiftClosed } = await this.loadShiftAndVariants(tx, tenantId, dto);
         const variantMap = new Map(variants.map((v) => [v.id, v]));
         const { lineInputs, originalPrices, priceFlags } = this.resolveItemPricingAndTaxes(
           dto.items,
@@ -511,7 +490,17 @@ export class SalesService {
           user,
           dto.isOffline,
           dto.catalogVersion ?? undefined,
+          unitMap,
         );
+
+        if (hasAnyUnit && !isUnitsModuleActive && dto.isOffline) {
+          priceFlags.push({
+            flag: "MODULE_DISABLED_AT_SYNC",
+            details: {
+              reason: "অফলাইন বিক্রয়ে ব্যবহৃত একক মডিউলটি সিঙ্কের সময় নিষ্ক্রিয় ছিল।",
+            },
+          });
+        }
         let calculated: any;
         let paidMinor: bigint;
         let changeMinor: bigint;

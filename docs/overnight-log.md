@@ -4844,3 +4844,14 @@ Note: All `(it as any).baseQuantity` and `(ri as any).baseQuantity` type casts w
   ```
   *Note:* The Phase 2.1 log had no full local E2E summary, which its proof step 5 asked for. This run counts for both Phase 2.1 proof step 5 and the review fixes proof.
 
+#### CI Run Results for Phase 2.1 Review Fixes
+- CI: `4ebe889` → run `46167223324` → completed success
+  - test: completed success (163 passed in 9.7m)
+    - Playwright Run Summary annotation: `163 passed (9.7m)`
+  - smoke-prod: completed success (status=running, restarts=0, health=healthy, tableCount=57)
+  - load-check: completed success
+    - scenario 1 (sale_load_10_registers): p95Ms: 131 (< 400ms), throughput: 3.8 req/s, totalSales: 460, errors: 0, stockExpected: 1380, stockActual: 1380, budgetMet: true
+    - scenario 2 (sync_burst_300_sales): durationSec: 2.08, throughput: 144.2 req/s, totalSales: 300, errors: 0, budgetMet: true
+    - scenario 3 (sales_summary_report_50k): durationMs: 32 (< 2000ms), salesCount: 50000/50000, budgetMet: true
+
+

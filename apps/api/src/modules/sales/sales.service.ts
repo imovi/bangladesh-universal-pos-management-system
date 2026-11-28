@@ -22,8 +22,6 @@ import {
   PromotionEvaluationLineItem,
   earnPoints,
   maxRedeemablePoints,
-  computeBaseQuantity,
-  computeUnitDerivedPriceMinor,
 } from "@universal-pos/shared";
 import { validateDiscountsNonNegative, enforceDiscountAndOverrideLimits } from "./sales-discount.helper.js";
 import { computeSalePayloadHash, matchesSalePayload } from "./sales-hash.helper.js";

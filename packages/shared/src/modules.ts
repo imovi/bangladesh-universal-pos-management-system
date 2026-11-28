@@ -89,6 +89,10 @@ export const MODULE_INFO: Record<ModuleKey, ModuleInfo> = {
   },
 };
 
+export const AVAILABLE_MODULE_KEYS: ModuleKey[] = MODULE_KEYS.filter(
+  (k) => MODULE_INFO[k]?.isAvailable !== false
+);
+
 export const DEFAULT_MODULES_BY_BUSINESS_TYPE: Record<string, ModuleKey[]> = {
   fashion: [],
   chemical: ["units", "chemical_safety", "b2b_wholesale"],

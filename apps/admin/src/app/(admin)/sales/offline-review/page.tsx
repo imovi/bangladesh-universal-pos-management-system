@@ -304,28 +304,26 @@ export default function OfflineReviewPage() {
             <h3 className="text-xs font-semibold text-foreground uppercase tracking-wider">{t.summaryCashier}</h3>
             {summary && summary.cashiers.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-border/50 text-muted-foreground">
-                      <th className="text-left py-1 font-medium">{t.cashierName}</th>
-                      <th className="text-right py-1 font-medium">{t.offlineSales}</th>
-                      <th className="text-right py-1 font-medium">{t.openFlagsCount}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <div role="table" className="w-full text-xs">
+                  <div role="row" className="flex border-b border-border/50 text-muted-foreground font-medium pb-1">
+                    <span className="flex-1 text-left">{t.cashierName}</span>
+                    <span className="w-24 text-right">{t.offlineSales}</span>
+                    <span className="w-24 text-right">{t.openFlagsCount}</span>
+                  </div>
+                  <div role="rowgroup">
                     {summary.cashiers.map((cItem) => (
-                      <tr key={cItem.cashierId} data-testid={`summary-cashier-${cItem.cashierId}`} className="border-b border-border/30 last:border-0">
-                        <td className="py-1.5 font-medium">{cItem.cashierName}</td>
-                        <td className="text-right py-1.5 font-mono">{cItem.offlineSalesCount}</td>
-                        <td className="text-right py-1.5 font-mono">
+                      <div key={cItem.cashierId} data-testid={`summary-cashier-${cItem.cashierId}`} role="row" className="flex border-b border-border/30 last:border-0 py-1.5 items-center">
+                        <span className="flex-1 font-medium">{cItem.cashierName}</span>
+                        <span className="w-24 text-right font-mono">{cItem.offlineSalesCount}</span>
+                        <span className="w-24 text-right font-mono">
                           <span className={cItem.openFlagsCount > 0 ? "text-amber-600 font-semibold" : "text-muted-foreground"}>
                             {cItem.openFlagsCount}
                           </span>
-                        </td>
-                      </tr>
+                        </span>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
               </div>
             ) : (
               <p className="text-xs text-muted-foreground italic py-2">কোনো তথ্য নেই</p>
@@ -337,28 +335,26 @@ export default function OfflineReviewPage() {
             <h3 className="text-xs font-semibold text-foreground uppercase tracking-wider">{t.summaryRegister}</h3>
             {summary && summary.registers.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-border/50 text-muted-foreground">
-                      <th className="text-left py-1 font-medium">{t.registerName}</th>
-                      <th className="text-right py-1 font-medium">{t.offlineSales}</th>
-                      <th className="text-right py-1 font-medium">{t.openFlagsCount}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <div role="table" className="w-full text-xs">
+                  <div role="row" className="flex border-b border-border/50 text-muted-foreground font-medium pb-1">
+                    <span className="flex-1 text-left">{t.registerName}</span>
+                    <span className="w-24 text-right">{t.offlineSales}</span>
+                    <span className="w-24 text-right">{t.openFlagsCount}</span>
+                  </div>
+                  <div role="rowgroup">
                     {summary.registers.map((r) => (
-                      <tr key={r.registerId} data-testid={`summary-register-${r.registerId}`} className="border-b border-border/30 last:border-0">
-                        <td className="py-1.5 font-medium">{r.registerName}</td>
-                        <td className="text-right py-1.5 font-mono">{r.offlineSalesCount}</td>
-                        <td className="text-right py-1.5 font-mono">
+                      <div key={r.registerId} data-testid={`summary-register-${r.registerId}`} role="row" className="flex border-b border-border/30 last:border-0 py-1.5 items-center">
+                        <span className="flex-1 font-medium">{r.registerName}</span>
+                        <span className="w-24 text-right font-mono">{r.offlineSalesCount}</span>
+                        <span className="w-24 text-right font-mono">
                           <span className={r.openFlagsCount > 0 ? "text-amber-600 font-semibold" : "text-muted-foreground"}>
                             {r.openFlagsCount}
                           </span>
-                        </td>
-                      </tr>
+                        </span>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
               </div>
             ) : (
               <p className="text-xs text-muted-foreground italic py-2">কোনো তথ্য নেই</p>

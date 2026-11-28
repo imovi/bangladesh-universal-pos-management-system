@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   MODULE_KEYS,
+  AVAILABLE_MODULE_KEYS,
   MODULE_INFO,
   DEFAULT_MODULES_BY_BUSINESS_TYPE,
   getActiveModules,
@@ -21,6 +22,11 @@ describe("Module Registry & Helper Functions", () => {
       "serial_tracking",
       "vat_mushak",
     ]);
+  });
+
+  it("exports AVAILABLE_MODULE_KEYS excluding batch_expiry", () => {
+    expect(AVAILABLE_MODULE_KEYS).toHaveLength(7);
+    expect(AVAILABLE_MODULE_KEYS).not.toContain("batch_expiry");
   });
 
   it("provides MODULE_INFO with Bangla/English names and descriptions", () => {

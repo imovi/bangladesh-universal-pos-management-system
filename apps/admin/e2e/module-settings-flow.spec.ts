@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { closeAllOpenShifts } from "./helpers/shift-cleanup.js";
-import { MODULE_KEYS } from "@universal-pos/shared";
+import { AVAILABLE_MODULE_KEYS } from "@universal-pos/shared";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -73,8 +73,8 @@ test.describe("Phase 2.0: Module System & Platform Admin Flow", () => {
     await expect(page.locator('[data-testid="modules-settings-page"]')).toBeVisible({ timeout: 10000 });
     await expect(page.locator("h1")).toContainText(/মডিউল সেটিংস|Module Settings/i);
 
-    // All 8 modules must be visible
-    for (const key of MODULE_KEYS) {
+    // All available modules must be visible, retired module must not be shown
+    for (const key of AVAILABLE_MODULE_KEYS) {
       const card = page.locator(`[data-testid="module-card-${key}"]`);
       await expect(card).toBeVisible();
 
@@ -85,6 +85,7 @@ test.describe("Phase 2.0: Module System & Platform Admin Flow", () => {
       // Helper text must show 'প্ল্যাটফর্ম থেকে চালু করা হয়নি'
       await expect(page.locator(`[data-testid="module-not-allowed-msg-${key}"]`)).toBeVisible();
     }
+    await expect(page.locator('[data-testid="module-card-batch_expiry"]')).toHaveCount(0);
 
     // Capture Screenshot 1: artisan-apparel modules settings page
     await page.screenshot({
@@ -179,15 +180,16 @@ test.describe("Phase 2.0: Module System & Platform Admin Flow", () => {
     await page.goto("/settings/modules");
     await expect(page.locator('[data-testid="modules-settings-page"]')).toBeVisible({ timeout: 10000 });
 
-    // Cashier sees all cards with status badges
-    for (const key of MODULE_KEYS) {
+    // Cashier sees all available cards with status badges
+    for (const key of AVAILABLE_MODULE_KEYS) {
       await expect(page.locator(`[data-testid="module-card-${key}"]`)).toBeVisible();
     }
+    await expect(page.locator('[data-testid="module-card-batch_expiry"]')).toHaveCount(0);
     // But cashier has NO toggle switches
     await expect(page.locator('[data-testid^="module-switch-"]')).toHaveCount(0);
 
     // -------------------------------------------------------------
-    // Test 7: Chemical demo owner logs in -> 4 default modules active
+    // Test 7: Chemical demo owner logs in -> 3 default modules active
     // -------------------------------------------------------------
     await page.context().clearCookies();
     await page.evaluate(() => {
@@ -205,8 +207,8 @@ test.describe("Phase 2.0: Module System & Platform Admin Flow", () => {
     await page.goto("/settings/modules");
     await expect(page.locator('[data-testid="modules-settings-page"]')).toBeVisible({ timeout: 10000 });
 
-    // 4 default modules must be active: units, batch_expiry, chemical_safety, b2b_wholesale
-    const chemicalDefaultModules = ["units", "batch_expiry", "chemical_safety", "b2b_wholesale"];
+    // 3 default modules must be active: units, chemical_safety, b2b_wholesale (batch_expiry is retired)
+    const chemicalDefaultModules = ["units", "chemical_safety", "b2b_wholesale"];
     for (const modKey of chemicalDefaultModules) {
       const card = page.locator(`[data-testid="module-card-${modKey}"]`);
       await expect(card).toContainText(/সক্রিয়/);
@@ -214,6 +216,7 @@ test.describe("Phase 2.0: Module System & Platform Admin Flow", () => {
       await expect(sw).toBeEnabled();
       await expect(sw).toHaveAttribute("aria-checked", "true");
     }
+    await expect(page.locator('[data-testid="module-card-batch_expiry"]')).toHaveCount(0);
 
     // Capture Screenshot 2: chemical-demo modules settings page
     await page.screenshot({

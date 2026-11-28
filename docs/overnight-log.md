@@ -4890,4 +4890,14 @@ Note: All `(it as any).baseQuantity` and `(ri as any).baseQuantity` type casts w
 - Added `GET /sales/offline-review/summary` endpoint and service logic in `apps/api`.
 - Added tests in `apps/api/test/offline-sales-engine.spec.ts` for summary API, immediate sync flag creation, and 10-minute delayed sync non-flagging (31/31 passed).
 
+#### CI Run Results for Commit `e1f09cb`
+- CI: `e1f09cb` → run `46181846622` → completed failure
+  - test: completed failure
+    - `e2e/module-settings-flow.spec.ts:56`: failed because `batch_expiry` card is no longer rendered on `/settings/modules` (retired), whereas test iterated all 8 `MODULE_KEYS`.
+    - `e2e/offline-selling.spec.ts:633` & `e2e/promotions-pos-flow.spec.ts:370`: Playwright strict mode violation on `locator("table")` because summary card at top of `/sales/offline-review` introduced additional `table` elements.
+  - Fix:
+    - Exported `AVAILABLE_MODULE_KEYS` (excluding `batch_expiry`), updated `e2e/module-settings-flow.spec.ts` to expect available modules, 3 chemical defaults, and assert `batch_expiry` is not displayed.
+    - Updated summary card in `apps/admin/src/app/(admin)/sales/offline-review/page.tsx` to use `role="table"` and `role="row"` divs, keeping the main flags table as the unique `table` element on the page.
+
+
 

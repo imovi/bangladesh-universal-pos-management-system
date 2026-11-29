@@ -5149,3 +5149,14 @@ Section 0 is complete and green. Proceeding to Section 1: Data Model.
     - scenario 3 (sales_summary_report_50k): durationMs: 43 (< 2000ms), salesCount: 50000, expectedSalesCount: 50000, budgetMet: true, passed: true
   - Cause of scenario 1 failure: `scripts/load-check.mjs` was assigning the same single customer ID across 3-4 concurrent register checkout requests in each `Promise.all` round. In `sales.service.ts`, line 81 updates `customer.totalSpentMinor` and `customer.totalVisits`, requiring an exclusive row lock on `Customer`. When 4 registers concurrently attempted to checkout the exact same customer record, the transactions serialized behind each other, causing tail latency (p95) to spike.
   - Fix: Updated `scripts/load-check.mjs` to provision a pool of 10 customers (one dedicated customer per register: `loadCustomers[idx]`), accurately modeling realistic retail environments where separate registers serve distinct customers.
+
+
+#### CI Run Results for Commit `bddd06e`
+- CI: `bddd06e` → run `46285632314` → completed success
+  - test: completed success (165 passed in 9.9m)
+    - Playwright Run Summary annotation: `::notice title=🎭 Playwright Run Summary::  165 passed (9.9m)`
+  - smoke-prod: completed success (status=running, restarts=0, health=healthy, crond=running (PID 1), daily_dumps=1, tableCount=63)
+  - load-check: completed success
+    - scenario 1 (sale_load_10_registers): durationSec: 120.42, throughputReqSec: 3.7, throughput: 3.7 req/s, totalSales: 450, errors: 0, minMs: 54, p50Ms: 123, p95Ms: 178 (< 400ms), p99Ms: 248, maxMs: 287, stockExpected: 1350, stockActual: 1350, budgetMet: true, passed: true
+    - scenario 2 (sync_burst_300_sales): durationSec: 2.89, throughputReqSec: 103.8, throughput: 103.8 req/s, totalSales: 300, expectedSales: 300, errors: 0, dbCount: 300, budgetMet: true, passed: true
+    - scenario 3 (sales_summary_report_50k): durationMs: 44 (< 2000ms), salesCount: 50000, expectedSalesCount: 50000, budgetMet: true, passed: true

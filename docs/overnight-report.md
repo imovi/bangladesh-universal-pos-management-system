@@ -1332,6 +1332,7 @@ Phase 1F closed at [`31ee28b`](https://github.com/imovi/bangladesh-universal-pos
 | [`833d4b1`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/833d4b1) | docs(phase2.2): record Phase 2.2 review fixes CI verification matrix | Completed | [46279751861](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46279751861) (`SUCCESS`) |
 | [`8732180`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/8732180) | docs: record CI run results for commit 833d4b1 in overnight log and report | Completed | [46281716485](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46281716485) (`SUCCESS`) |
 | [`d2a06ba`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/d2a06ba) | docs: record CI run results for commit 8732180 in overnight log and report | Completed | [46283535295](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46283535295) (`FAILURE`) |
+| [`bddd06e`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/bddd06e) | fix(load-check): use customer pool per register to eliminate artificial row lock serialization in scenario 1 | Completed | [46285632314](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46285632314) (`SUCCESS`) |
 
 
 

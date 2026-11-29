@@ -4,7 +4,6 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth, useModules } from "@/lib/auth-context";
-import { useTranslation } from "@/i18n/context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,15 +27,11 @@ import {
   Search,
   Plus,
   Printer,
-  CheckCircle2,
   AlertCircle,
   Send,
   Check,
   XCircle,
-  Eye,
   Trash2,
-  Building2,
-  Calendar,
 } from "lucide-react";
 import { formatMoney } from "@/lib/utils";
 
@@ -99,9 +94,8 @@ interface VariantOption {
 
 export default function QuotationsPage() {
   const router = useRouter();
-  const { apiFetch, hasPermission, user, currentBranch } = useAuth();
+  const { apiFetch, hasPermission, currentBranch } = useAuth();
   const { activeModules, isModuleActive } = useModules();
-  const { strings } = useTranslation();
 
   useEffect(() => {
     if (activeModules.length > 0 && !isModuleActive("b2b_wholesale")) {

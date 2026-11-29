@@ -4985,6 +4985,16 @@ Section 0 is complete and green. Proceeding to Section 1: Data Model.
 - Isolated stock consumption between `b2b-flow.spec.ts` and `units-pos-flow.spec.ts` by using Distilled Water (`CHEM-DW`) in B2B flow, preserving exact 1000L HCl opening inventory for units verification.
 - Hardened Playwright locators across `products-flow.spec.ts`, `promotions-pos-flow.spec.ts`, and `offline-selling.spec.ts` to prevent race conditions during rapid hydration and shift opening.
 
+#### CI Run Results for Commit `e37f755`
+- CI: `e37f755` → run `46266584069` → completed success
+  - test: completed success (165 passed in 9.3m)
+  - smoke-prod: completed success (status=running, restarts=0, health=healthy, crond=running (PID 1), daily_dumps=1, tableCount=63)
+  - load-check: completed success
+    - scenario 1 (sale_load_10_registers): durationSec: 120.65, throughputReqSec: 3.8, totalSales: 460, minMs: 40, p50Ms: 87, p95Ms: 124 (< 400ms), p99Ms: 157, stockExpected: 1380, stockActual: 1380, budgetMet: true
+    - scenario 2 (sync_burst_300_sales): durationSec: 1.98, throughputReqSec: 151.5, totalSales: 300, errors: 0, budgetMet: true
+    - scenario 3 (sales_summary_report_50k): durationMs: 30 (< 2000ms), salesCount: 50000/50000, budgetMet: true
+
+
 
 
 

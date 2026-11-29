@@ -22,8 +22,6 @@ import {
   Check,
   XCircle,
   AlertCircle,
-  CheckCircle2,
-  Calendar,
 } from "lucide-react";
 
 interface ChallanListItem {

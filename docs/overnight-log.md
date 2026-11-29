@@ -5171,3 +5171,14 @@ Section 0 is complete and green. Proceeding to Section 1: Data Model.
     - scenario 1 (sale_load_10_registers): durationSec: 121.22, throughputReqSec: 3.8, throughput: 3.8 req/s, totalSales: 460, errors: 0, minMs: 41, p50Ms: 92, p95Ms: 150 (< 400ms), p99Ms: 213, maxMs: 238, stockExpected: 1380, stockActual: 1380, budgetMet: true, passed: true
     - scenario 2 (sync_burst_300_sales): durationSec: 2.22, throughputReqSec: 135.1, throughput: 135.1 req/s, totalSales: 300, expectedSales: 300, errors: 0, dbCount: 300, budgetMet: true, passed: true
     - scenario 3 (sales_summary_report_50k): durationMs: 41 (< 2000ms), salesCount: 50000, expectedSalesCount: 50000, budgetMet: true, passed: true
+
+
+#### CI Run Results for Commit `6c512b5`
+- CI: `6c512b5` → run `46289315790` → completed success
+  - test: completed success (165 passed in 10.2m)
+    - Playwright Run Summary annotation: `::notice title=🎭 Playwright Run Summary::  165 passed (10.2m)`
+  - smoke-prod: completed success (status=running, restarts=0, health=healthy, crond=running (PID 1), daily_dumps=1, tableCount=63)
+  - load-check: completed success
+    - scenario 1 (sale_load_10_registers): durationSec: 120.23, throughputReqSec: 3.7, throughput: 3.7 req/s, totalSales: 450, errors: 0, minMs: 52, p50Ms: 120, p95Ms: 178 (< 400ms), p99Ms: 261, maxMs: 307, stockExpected: 1350, stockActual: 1350, budgetMet: true, passed: true
+    - scenario 2 (sync_burst_300_sales): durationSec: 2.92, throughputReqSec: 102.7, throughput: 102.7 req/s, totalSales: 300, expectedSales: 300, errors: 0, dbCount: 300, budgetMet: true, passed: true
+    - scenario 3 (sales_summary_report_50k): durationMs: 53 (< 2000ms), salesCount: 50000, expectedSalesCount: 50000, budgetMet: true, passed: true

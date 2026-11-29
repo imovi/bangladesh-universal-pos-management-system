@@ -4,7 +4,6 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth, useModules } from "@/lib/auth-context";
-import { useTranslation } from "@/i18n/context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -49,7 +48,6 @@ export default function ChallansListPage() {
   const router = useRouter();
   const { apiFetch, hasPermission } = useAuth();
   const { activeModules, isModuleActive } = useModules();
-  const { strings } = useTranslation();
 
   useEffect(() => {
     if (activeModules.length > 0 && !isModuleActive("b2b_wholesale")) {

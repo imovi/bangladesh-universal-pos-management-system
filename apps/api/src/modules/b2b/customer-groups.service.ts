@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException } from "@nestjs/common";
+import { Injectable, NotFoundException, ConflictException } from "@nestjs/common";
 import { TenantContextService } from "../../common/database/tenant-context.service.js";
 import {
   CreateCustomerGroupDto,

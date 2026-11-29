@@ -3,7 +3,7 @@
 import React, { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
-import { formatMoney, formatDateTime } from "@/lib/utils";
+import { formatMoney } from "@/lib/utils";
 import { Printer, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 

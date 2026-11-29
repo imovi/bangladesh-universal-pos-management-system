@@ -2,8 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { useAuth, useModules } from "@/lib/auth-context";
-import { useTranslation } from "@/i18n/context";
+import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,7 +30,6 @@ import {
   CheckCircle2,
   AlertCircle,
   ArrowLeft,
-  DollarSign,
   Calendar,
   Percent,
 } from "lucide-react";
@@ -75,8 +73,6 @@ interface GroupPriceRow {
 
 export default function CustomerGroupsPage() {
   const { apiFetch, hasPermission } = useAuth();
-  const { strings } = useTranslation();
-  const { isModuleActive } = useModules();
 
   const [groups, setGroups] = useState<CustomerGroupItem[]>([]);
   const [loading, setLoading] = useState(true);

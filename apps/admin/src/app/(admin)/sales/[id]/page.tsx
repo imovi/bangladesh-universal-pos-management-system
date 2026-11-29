@@ -16,7 +16,6 @@ import {
   CheckCircle2,
   RotateCcw,
   Truck,
-  Plus,
 } from "lucide-react";
 import { formatMoney, formatDateTime } from "@/lib/utils";
 import { formatPaymentMethod, formatSaleStatus } from "@/i18n/formatters";

@@ -526,7 +526,7 @@ export class QuotationsService {
    * Loads quotation into POS cart lines.
    */
   async loadQuotationForPos(tenantId: string, id: string) {
-    return this.tenantContext.runWithTenant(tenantId, async (tx) => {
+    return this.tenantContext.runWithTenant(tenantId, async (_tx) => {
       const quotation = await this.findOne(tenantId, id);
 
       if (quotation.status === "expired" || new Date(quotation.validUntil) < new Date()) {

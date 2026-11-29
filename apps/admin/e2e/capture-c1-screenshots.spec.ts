@@ -74,7 +74,7 @@ test.describe("Milestone C1: Capture Required Screenshots", () => {
     const v2RateBp = Number(((prodList[1] || prodList[0]) as any).taxClass?.rateBp ?? 0);
     const v1TaxMinor = Math.round((v1Price * 2 * v1RateBp) / 10000);
     const v2TaxMinor = Math.round((v2Price * 1 * v2RateBp) / 10000);
-    const totalMinor = v1Price * 2 + v2Price + v1TaxMinor + v2TaxMinor;
+    const totalMinor = v1Price * 2 + v2Price;
 
     // Adjust stock up
     for (const p of prodList.slice(0, 3)) {

@@ -507,6 +507,13 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
         </div>
 
         <div className="flex items-center gap-2">
+          <Link href={`/customers/${customerId}/statement/print`}>
+            <Button size="sm" variant="outline">
+              <Printer className="h-4 w-4 mr-1.5" />
+              {locale === "bn" ? "স্টেটমেন্ট প্রিন্ট" : "Print Statement"}
+            </Button>
+          </Link>
+
           {hasPermission("customer.payment") && (
             <Button
               size="sm"

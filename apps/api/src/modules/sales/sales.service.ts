@@ -22,6 +22,7 @@ import {
   PromotionEvaluationLineItem,
   earnPoints,
   maxRedeemablePoints,
+  resolveB2bLinePrice,
 } from "@universal-pos/shared";
 import { validateDiscountsNonNegative, enforceDiscountAndOverrideLimits } from "./sales-discount.helper.js";
 import { computeSalePayloadHash, matchesSalePayload } from "./sales-hash.helper.js";
@@ -91,6 +92,11 @@ export class SalesService {
     isOffline = false,
     catalogVersion?: string,
     unitMap?: Map<string, any>,
+    b2bContext?: {
+      customerGroup?: { id: string; discountBp: number; creditDays: number; isActive: boolean } | null;
+      groupPrices?: Array<{ variantId: string; productUnitId: string | null; priceMinor: bigint }>;
+      quotationItems?: Array<{ variantId: string; productUnitId: string | null; quantity: string; unitPriceMinor: bigint }>;
+    },
   ) {
     const canOverride = Boolean(
       user?.isOwner ||
@@ -116,16 +122,50 @@ export class SalesService {
       priceFlags.push(...resolvedUnit.priceFlags);
 
       const { unitName, unitFactor, baseQuantity } = resolvedUnit;
-      let unitPriceMinor = resolvedUnit.catalogPriceMinor;
       const catalogPrice = resolvedUnit.catalogPriceMinor;
+      let effectiveBasePrice = catalogPrice;
+      let isB2bOrQuotationPriced = false;
+
+      // 1. Check quotation item match first
+      if (b2bContext?.quotationItems && b2bContext.quotationItems.length > 0) {
+        const itemProductUnitId = it.productUnitId ?? null;
+        const matchingQuoteItem = b2bContext.quotationItems.find(
+          (qi) =>
+            qi.variantId === it.variantId &&
+            (qi.productUnitId ?? null) === itemProductUnitId &&
+            parseQuantityThousandths(it.quantity) <= parseQuantityThousandths(qi.quantity),
+        );
+        if (matchingQuoteItem) {
+          effectiveBasePrice = BigInt(matchingQuoteItem.unitPriceMinor);
+          isB2bOrQuotationPriced = true;
+        }
+      }
+
+      // 2. If not quotation priced, check customer group price
+      if (!isB2bOrQuotationPriced && b2bContext?.customerGroup && b2bContext.customerGroup.isActive) {
+        const b2bResolved = resolveB2bLinePrice({
+          variantId: it.variantId,
+          productUnitId: it.productUnitId ?? null,
+          catalogPriceMinor: catalogPrice,
+          unitFactor,
+          group: b2bContext.customerGroup,
+          groupPrices: b2bContext.groupPrices,
+        });
+        effectiveBasePrice = b2bResolved.unitPriceMinor;
+        if (effectiveBasePrice !== catalogPrice) {
+          isB2bOrQuotationPriced = true;
+        }
+      }
+
+      let unitPriceMinor = effectiveBasePrice;
       let priceDiffered = false;
 
       if (it.unitPriceMinor !== undefined) {
-        if (BigInt(it.unitPriceMinor) !== catalogPrice) {
+        if (BigInt(it.unitPriceMinor) !== effectiveBasePrice) {
           priceDiffered = true;
           unitPriceMinor = BigInt(it.unitPriceMinor);
         }
-        originalPrices.push(catalogPrice);
+        originalPrices.push(isB2bOrQuotationPriced || priceDiffered ? catalogPrice : null);
       } else if (it.overrideUnitPriceMinor !== undefined) {
         if (!canOverride && !isOffline) {
           throw new ForbiddenException("Price override requires sale.price_override permission");
@@ -134,7 +174,7 @@ export class SalesService {
         unitPriceMinor = BigInt(it.overrideUnitPriceMinor);
         priceDiffered = true;
       } else {
-        originalPrices.push(null);
+        originalPrices.push(isB2bOrQuotationPriced ? catalogPrice : null);
       }
 
       if (priceDiffered && isOffline) {
@@ -143,7 +183,7 @@ export class SalesService {
             flag: "PRICE_CHANGED",
             details: {
               variantId: it.variantId,
-              catalogPriceMinor: Number(catalogPrice),
+              catalogPriceMinor: Number(effectiveBasePrice),
               soldPriceMinor: Number(unitPriceMinor),
               catalogVersion,
             },
@@ -153,7 +193,7 @@ export class SalesService {
             flag: "PRICE_UNKNOWN",
             details: {
               variantId: it.variantId,
-              catalogPriceMinor: Number(catalogPrice),
+              catalogPriceMinor: Number(effectiveBasePrice),
               soldPriceMinor: Number(unitPriceMinor),
             },
           });
@@ -311,12 +351,16 @@ export class SalesService {
       userId: string; costMap: Map<string, bigint>; originalPrices: (bigint | null)[]; payloadHash: string;
       occurredAt: Date; syncedAt: Date | null; isOffline: boolean; catalogVersion: string | null;
       billPromotionId?: string | null; billPromotionDiscountMinor?: bigint; couponCode?: string | null;
+      customerGroupId?: string | null; quotationId?: string | null; dueDate?: Date | null;
     },
   ) {
     return tx.sale.create({
       data: {
         id: meta.saleId, tenantId, invoiceNumber: meta.inv, shiftId: dto.shiftId,
         branchId: dto.branchId, cashierUserId: meta.userId, customerId: dto.customerId,
+        customerGroupId: meta.customerGroupId ?? null,
+        quotationId: meta.quotationId ?? null,
+        dueDate: meta.dueDate ?? null,
         status: "completed", subtotalMinor: meta.calc.grossMinor, discountMinor: meta.calc.totalDiscountMinor,
         taxMinor: meta.calc.taxMinor, totalMinor: meta.calc.totalMinor, paidMinor: meta.paid,
         changeMinor: meta.change, dueMinor: meta.due, notes: dto.notes, requestPayloadHash: meta.payloadHash,
@@ -424,6 +468,7 @@ export class SalesService {
     return {
       pricesIncludeTax: (settings.prices_include_tax as boolean) ?? true,
       timeZone: (settings.timezone as string) || "Asia/Dhaka",
+      blockSaleOnOverdueDays: Number(settings.blockSaleOnOverdueDays ?? settings.block_sale_on_overdue_days ?? 0),
     };
   }
 
@@ -461,7 +506,7 @@ export class SalesService {
     user?: { isOwner?: boolean; permissions?: string[] },
   ) {
     const payloadHash = computeSalePayloadHash(dto);
-    const { pricesIncludeTax, timeZone } = await this.getTenantSettings(tenantId);
+    const { pricesIncludeTax, timeZone, blockSaleOnOverdueDays } = await this.getTenantSettings(tenantId);
 
     const hasAnyUnit = dto.items.some((i) => !!i.productUnitId);
     let isUnitsModuleActive = true;
@@ -476,10 +521,136 @@ export class SalesService {
       }
     }
 
+    const hasB2bField = Boolean(dto.customerGroupId || dto.quotationId);
+    let isB2bModuleActive = false;
+    if (hasB2bField) {
+      isB2bModuleActive = await this.modulesService.isModuleActiveForTenant(tenantId, "b2b_wholesale");
+      if (!isB2bModuleActive && !dto.isOffline) {
+        throw new ForbiddenException({
+          code: "MODULE_DISABLED",
+          message: "পাইকারি ও করপোরেট বিক্রয় মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+          moduleKey: "b2b_wholesale",
+        });
+      }
+    } else if (dto.customerId) {
+      isB2bModuleActive = await this.modulesService.isModuleActiveForTenant(tenantId, "b2b_wholesale");
+    }
+
     try {
       return await this.tenantContext.runWithTenant(tenantId, async (tx) => {
         const duplicate = await this.checkIdempotency(tx, dto.id, tenantId, dto, payloadHash);
         if (duplicate) return duplicate;
+
+        let customer: any = null;
+        let customerGroup: any = null;
+        let customerGroupPrices: any[] = [];
+        let quotationItems: any[] = [];
+
+        if (dto.customerId) {
+          customer = await tx.customer.findUnique({
+            where: { id: dto.customerId },
+            select: { id: true, customerGroupId: true, customerType: true },
+          });
+          if (!customer) {
+            throw new NotFoundException("Customer not found");
+          }
+
+          if (dto.customerGroupId) {
+            if (customer.customerGroupId !== dto.customerGroupId) {
+              throw new BadRequestException({
+                code: "CUSTOMER_GROUP_MISMATCH",
+                message: "গ্রাহকের গ্রুপ ডাটাবেসের গ্রুপের সাথে মিলছে না।",
+              });
+            }
+          }
+
+          const effectiveGroupId = customer.customerGroupId;
+          if (effectiveGroupId && isB2bModuleActive) {
+            customerGroup = await tx.customerGroup.findUnique({
+              where: { id: effectiveGroupId },
+            });
+            if (customerGroup && customerGroup.isActive) {
+              customerGroupPrices = await tx.customerGroupPrice.findMany({
+                where: { customerGroupId: customerGroup.id },
+                select: {
+                  customerGroupId: true,
+                  variantId: true,
+                  productUnitId: true,
+                  priceMinor: true,
+                },
+              });
+            }
+          }
+        } else if (dto.customerGroupId) {
+          throw new BadRequestException("Customer is required when customerGroupId is provided");
+        }
+
+        if (dto.quotationId) {
+          const lockedQuotes = await tx.$queryRaw<Array<{
+            id: string;
+            tenant_id: string;
+            customer_id: string;
+            status: string;
+            valid_until: Date;
+            converted_sale_id: string | null;
+          }>>`
+            SELECT id, tenant_id, customer_id, status, valid_until, converted_sale_id
+            FROM quotations
+            WHERE id = ${dto.quotationId}::uuid AND tenant_id = ${tenantId}::uuid
+            FOR UPDATE;
+          `;
+          const lockedQuote = lockedQuotes[0];
+          if (!lockedQuote) {
+            throw new NotFoundException("Quotation not found");
+          }
+          if (lockedQuote.customer_id !== dto.customerId) {
+            throw new BadRequestException("Quotation does not belong to this customer");
+          }
+          if (lockedQuote.status === "converted" || lockedQuote.converted_sale_id !== null) {
+            throw new ConflictException({
+              code: "QUOTATION_ALREADY_CONVERTED",
+              message: "এই কোটেশনটি ইতিমধ্যে বিক্রয়ে রূপান্তরিত হয়েছে।",
+            });
+          }
+          if (new Date() > new Date(lockedQuote.valid_until) || lockedQuote.status === "expired") {
+            await tx.quotation.update({
+              where: { id: lockedQuote.id },
+              data: { status: "expired" },
+            });
+            throw new ConflictException({
+              code: "QUOTATION_EXPIRED",
+              message: "কোটেশনের মেয়াদ শেষ হয়ে গেছে।",
+            });
+          }
+          if (lockedQuote.status !== "sent" && lockedQuote.status !== "accepted") {
+            throw new BadRequestException({
+              code: "QUOTATION_INVALID_STATUS",
+              message: "শুধুমাত্র প্রেরিত বা গৃহীত কোটেশন বিক্রয়ে রূপান্তর করা যায়।",
+            });
+          }
+
+          const rawQuoteItems = await tx.quotationItem.findMany({
+            where: { quotationId: lockedQuote.id },
+            select: {
+              variantId: true,
+              productUnitId: true,
+              quantity: true,
+              unitPriceMinor: true,
+            },
+          });
+          quotationItems = rawQuoteItems.map((qi) => ({
+            variantId: qi.variantId,
+            productUnitId: qi.productUnitId,
+            quantity: qi.quantity.toString(),
+            unitPriceMinor: qi.unitPriceMinor,
+          }));
+        }
+
+        const b2bContext = {
+          customerGroup,
+          groupPrices: customerGroupPrices,
+          quotationItems,
+        };
 
         const { shift, defaultTaxRateBp, variants, unitMap, isShiftClosed } = await this.loadShiftAndVariants(tx, tenantId, dto);
         const variantMap = new Map(variants.map((v) => [v.id, v]));
@@ -491,6 +662,7 @@ export class SalesService {
           dto.isOffline,
           dto.catalogVersion ?? undefined,
           unitMap,
+          b2bContext,
         );
 
         if (hasAnyUnit && !isUnitsModuleActive && dto.isOffline) {
@@ -1084,6 +1256,74 @@ export class SalesService {
           if (!canSellCredit) {
             throw new ForbiddenException("Credit sales require sale.credit permission");
           }
+
+          // Check block on overdue setting
+          if (blockSaleOnOverdueDays > 0) {
+            const unpaidSales = await tx.sale.findMany({
+              where: {
+                tenantId,
+                customerId: dto.customerId,
+                status: "completed",
+                dueMinor: { gt: 0n },
+              },
+              select: {
+                id: true,
+                dueMinor: true,
+                dueDate: true,
+                occurredAt: true,
+                createdAt: true,
+              },
+            });
+
+            const now = new Date();
+            let overdueAmountMinor = 0n;
+            for (const s of unpaidSales) {
+              const refDate = s.dueDate ? new Date(s.dueDate) : (s.occurredAt || s.createdAt);
+              const days = Math.floor((now.getTime() - refDate.getTime()) / (1000 * 60 * 60 * 24));
+              if (days > blockSaleOnOverdueDays) {
+                overdueAmountMinor += s.dueMinor;
+              }
+            }
+
+            if (overdueAmountMinor > 0n) {
+              const canOverrideCredit = Boolean(
+                user?.isOwner ||
+                  user?.permissions?.includes("sale.credit_override") ||
+                  user?.permissions?.includes("sale.credit.override") ||
+                  user?.permissions?.includes("*"),
+              );
+
+              if (dto.creditOverride) {
+                if (!canOverrideCredit) {
+                  throw new ForbiddenException("Credit override requires sale.credit_override permission");
+                }
+                await this.auditService.log(
+                  {
+                    tenantId,
+                    actorUserId: userId,
+                    action: "sale.credit_override",
+                    entityType: "sale",
+                    entityId: dto.id,
+                    after: {
+                      customerId: dto.customerId,
+                      overdueAmountMinor: Number(overdueAmountMinor),
+                      blockDays: blockSaleOnOverdueDays,
+                    },
+                    ip,
+                  },
+                  tx,
+                );
+              } else {
+                throw new ConflictException({
+                  code: "CUSTOMER_OVERDUE",
+                  message: `গ্রাহকের পূর্বের বকেয়া ৳${(Number(overdueAmountMinor) / 100).toFixed(2)} নির্ধারিত সময় (${blockSaleOnOverdueDays} দিন) অতিক্রম করেছে। নতুন বাকিতে বিক্রয় করতে ক্রেডিট ওভাররাইড প্রয়োজন।`,
+                  overdueAmountMinor: Number(overdueAmountMinor),
+                  blockDays: blockSaleOnOverdueDays,
+                });
+              }
+            }
+          }
+
           const balance = await this.customersService.getBalance(tenantId, dto.customerId, tx);
           const currentDueMinor = balance.currentDueMinor;
           const creditLimitMinor = balance.creditLimitMinor;
@@ -1091,6 +1331,7 @@ export class SalesService {
           const canOverrideCredit = Boolean(
             user?.isOwner ||
               user?.permissions?.includes("sale.credit.override") ||
+              user?.permissions?.includes("sale.credit_override") ||
               user?.permissions?.includes("*"),
           );
           if (willExceed && !canOverrideCredit) {
@@ -1267,11 +1508,29 @@ export class SalesService {
           });
         }
 
+        let dueDate: Date | null = null;
+        if (dueMinor > 0n && customerGroup?.creditDays && customerGroup.creditDays > 0) {
+          dueDate = new Date(occurredAt.getTime() + customerGroup.creditDays * 86_400_000);
+        }
+
         const sale = await this.executeSaleInsert(tx, tenantId, dto, {
           saleId, inv, calc: calculated, paid: paidMinor, change: changeMinor, due: dueMinor,
           userId, costMap, originalPrices, payloadHash, occurredAt, syncedAt, isOffline, catalogVersion,
           billPromotionId, billPromotionDiscountMinor, couponCode: dto.couponCode || null,
+          customerGroupId: customerGroup?.id || null,
+          quotationId: dto.quotationId || null,
+          dueDate,
         });
+
+        if (dto.quotationId) {
+          await tx.quotation.update({
+            where: { id: dto.quotationId },
+            data: {
+              status: "converted",
+              convertedSaleId: saleId,
+            },
+          });
+        }
 
         if (dto.pointsRedeemed && dto.pointsRedeemed > 0 && dto.customerId) {
           await tx.loyaltyLedger.create({

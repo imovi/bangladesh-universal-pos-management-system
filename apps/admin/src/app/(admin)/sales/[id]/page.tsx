@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, use } from "react";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth-context";
+import { useAuth, useModules } from "@/lib/auth-context";
 import { useTranslation } from "@/i18n/context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,8 @@ import {
   RefreshCw,
   CheckCircle2,
   RotateCcw,
+  Truck,
+  Plus,
 } from "lucide-react";
 import { formatMoney, formatDateTime } from "@/lib/utils";
 import { formatPaymentMethod, formatSaleStatus } from "@/i18n/formatters";
@@ -36,12 +38,14 @@ interface SaleItem {
   discountMinor: number;
   taxMinor: number;
   totalMinor: number;
+  productUnit?: { id: string; unitName: string } | null;
   variant?: {
     id: string;
     sku: string;
     product?: {
       id: string;
       name: string;
+      baseUnit?: string | null;
     } | null;
   } | null;
 }
@@ -102,16 +106,53 @@ interface SaleDetail {
   returns?: SaleReturnSummary[];
 }
 
+interface ChallanSummaryItem {
+  saleItemId: string;
+  variantId: string;
+  variantName: string;
+  unitName?: string | null;
+  soldQuantity: number;
+  returnedQuantity: number;
+  activeChallanQuantity: number;
+  deliveredQuantity: number;
+  remainingToDeliver: number;
+}
+
+interface DeliveryChallanSummary {
+  id: string;
+  challanNumber: string;
+  status: string;
+  vehicleNumber?: string | null;
+  driverName?: string | null;
+  driverPhone?: string | null;
+  createdAt: string;
+  _count?: { items: number };
+}
+
 export default function SaleDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const saleId = resolvedParams.id;
 
   const { apiFetch, hasPermission } = useAuth();
+  const { isModuleActive } = useModules();
+  const isB2bActive = isModuleActive("b2b_wholesale");
   const { strings, locale } = useTranslation();
 
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Delivery challans state
+  const [deliverySummary, setDeliverySummary] = useState<ChallanSummaryItem[]>([]);
+  const [challans, setChallans] = useState<DeliveryChallanSummary[]>([]);
+  const [showChallanModal, setShowChallanModal] = useState(false);
+  const [challanQuantities, setChallanQuantities] = useState<Record<string, number>>({});
+  const [vehicleNumber, setVehicleNumber] = useState("");
+  const [driverName, setDriverName] = useState("");
+  const [driverPhone, setDriverPhone] = useState("");
+  const [challanNotes, setChallanNotes] = useState("");
+  const [challanLoading, setChallanLoading] = useState(false);
+  const [challanError, setChallanError] = useState<string | null>(null);
 
   // Void modal state
   const [showVoidModal, setShowVoidModal] = useState(false);
@@ -119,6 +160,32 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
   const [voidLoading, setVoidLoading] = useState(false);
   const [voidError, setVoidError] = useState<string | null>(null);
   const [voidSuccess, setVoidSuccess] = useState(false);
+
+  const fetchChallanData = useCallback(async () => {
+    try {
+      const [sumRes, listRes] = await Promise.all([
+        apiFetch(`/challans/sale/${saleId}/summary`),
+        apiFetch(`/challans?saleId=${saleId}`),
+      ]);
+      if (sumRes.ok) {
+        const sumJson = await sumRes.json();
+        const items = sumJson.data || [];
+        setDeliverySummary(items);
+        // Default modal quantities to remainingToDeliver
+        const initQtys: Record<string, number> = {};
+        for (const it of items) {
+          initQtys[it.saleItemId] = it.remainingToDeliver;
+        }
+        setChallanQuantities(initQtys);
+      }
+      if (listRes.ok) {
+        const listJson = await listRes.json();
+        setChallans(listJson.data || []);
+      }
+    } catch (err) {
+      console.error("Failed to fetch challan data", err);
+    }
+  }, [apiFetch, saleId]);
 
   const fetchSale = useCallback(async () => {
     try {
@@ -128,6 +195,9 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
       if (res.ok) {
         const json = await res.json();
         setSale(json.data);
+        if (json.data?.customer) {
+          fetchChallanData();
+        }
       } else {
         setErrorMessage("Failed to load sale details");
       }
@@ -136,7 +206,65 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
     } finally {
       setLoading(false);
     }
-  }, [apiFetch, saleId]);
+  }, [apiFetch, fetchChallanData, saleId]);
+
+  const handleCreateChallan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setChallanLoading(true);
+      setChallanError(null);
+
+      const currentItems = deliverySummary.length > 0
+        ? deliverySummary
+        : (sale?.items || []).map((si) => ({
+            saleItemId: si.id,
+            remainingToDeliver: parseFloat(String(si.quantity)) || 0,
+          }));
+
+      const itemsToDeliver = currentItems
+        .map((it) => {
+          const qty = challanQuantities[it.saleItemId] !== undefined
+            ? challanQuantities[it.saleItemId]
+            : it.remainingToDeliver;
+          return {
+            saleItemId: it.saleItemId,
+            quantity: qty,
+          };
+        })
+        .filter((it) => it.quantity > 0);
+
+      if (itemsToDeliver.length === 0) {
+        setChallanError(locale === "bn" ? "কমপক্ষে একটি পণ্যের চালান পরিমাণ দিন" : "Enter delivery quantity for at least one item");
+        return;
+      }
+
+      const res = await apiFetch("/challans", {
+        method: "POST",
+        body: JSON.stringify({
+          saleId,
+          vehicleNumber: vehicleNumber.trim() || undefined,
+          driverName: driverName.trim() || undefined,
+          driverPhone: driverPhone.trim() || undefined,
+          notes: challanNotes.trim() || undefined,
+          items: itemsToDeliver,
+        }),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json();
+        setChallanError(errJson.error?.message || errJson.message || "Failed to create challan");
+        return;
+      }
+
+      setShowChallanModal(false);
+      fetchChallanData();
+      fetchSale();
+    } catch {
+      setChallanError("Network error while creating challan");
+    } finally {
+      setChallanLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetchSale();
@@ -243,6 +371,22 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
         </div>
 
         <div className="flex items-center gap-2">
+          {isB2bActive && sale.customer && sale.status === "completed" && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                setChallanError(null);
+                await fetchChallanData();
+                setShowChallanModal(true);
+              }}
+              className="border-blue-500 text-blue-700 dark:text-blue-400 hover:bg-blue-50"
+            >
+              <Truck className="h-4 w-4 mr-1.5" />
+              {locale === "bn" ? "চালান তৈরি করুন" : "Create Challan"}
+            </Button>
+          )}
+
           {sale.status === "completed" && (
             <Link href={`/pos?returnInvoice=${sale.invoiceNumber}`}>
               <Button variant="outline" size="sm" className="border-amber-500 text-amber-700 dark:text-amber-400 hover:bg-amber-50">
@@ -343,6 +487,11 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
                     <th className="py-2.5 px-3 text-right">{strings.sales.chargedPrice}</th>
                     <th className="py-2.5 px-3 text-right">{strings.sales.discount}</th>
                     <th className="py-2.5 px-3 text-right">{strings.sales.tax}</th>
+                    {isB2bActive && (
+                      <th className="py-2.5 px-3 text-center">
+                        {locale === "bn" ? "ডেলিভারি" : "Delivery"}
+                      </th>
+                    )}
                     <th className="py-2.5 px-4 text-right">{strings.sales.total}</th>
                   </tr>
                 </thead>
@@ -374,6 +523,24 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
                       <td className="py-3 px-3 text-right text-muted-foreground">
                         {it.taxMinor > 0 ? formatMoney(it.taxMinor) : "-"}
                       </td>
+                      {isB2bActive && (
+                        <td className="py-3 px-3 text-center">
+                          {(() => {
+                            const sum = deliverySummary.find((s) => s.saleItemId === it.id);
+                            if (!sum) return <span className="text-muted-foreground">-</span>;
+                            const effectiveSold = sum.soldQuantity - sum.returnedQuantity;
+                            const isFull = sum.deliveredQuantity >= effectiveSold && effectiveSold > 0;
+                            return (
+                              <Badge
+                                variant={isFull ? "success" : sum.deliveredQuantity > 0 ? "warning" : "outline"}
+                                className="text-[11px]"
+                              >
+                                {sum.deliveredQuantity} / {effectiveSold}
+                              </Badge>
+                            );
+                          })()}
+                        </td>
+                      )}
                       <td className="py-3 px-4 text-right font-medium text-foreground">
                         {formatMoney(it.totalMinor)}
                       </td>
@@ -449,6 +616,56 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
                       <Link href={`/sales/returns/${ret.id}`} className="block ml-auto mt-1">
                         <Button variant="ghost" size="sm" className="h-6 px-2 text-xs">
                           {locale === "bn" ? "বিস্তারিত" : "View"}
+                        </Button>
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Delivery Challans List */}
+          {isB2bActive && challans.length > 0 && (
+            <div className="bg-card border border-blue-200 dark:border-blue-900/50 p-5 rounded-xl shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-blue-800 dark:text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Truck className="h-4 w-4" />
+                  {locale === "bn" ? "ডেলিভারি চালান ইতিহাস" : "Delivery Challans"}
+                </h2>
+                <Badge variant="outline" className="border-blue-400 text-blue-700 bg-blue-50">
+                  {challans.length} {locale === "bn" ? "টি চালান" : "challan(s)"}
+                </Badge>
+              </div>
+
+              <div className="space-y-2">
+                {challans.map((ch) => (
+                  <div
+                    key={ch.id}
+                    className="flex items-center justify-between p-3 rounded-lg bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40 text-sm"
+                  >
+                    <div>
+                      <Link
+                        href={`/b2b/challans/${ch.id}/print`}
+                        target="_blank"
+                        className="font-mono font-medium text-primary hover:underline"
+                      >
+                        {ch.challanNumber}
+                      </Link>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {formatDateTime(ch.createdAt)}
+                        {ch.vehicleNumber ? ` • ${ch.vehicleNumber}` : ""}
+                        {ch.driverName ? ` • ${ch.driverName}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={ch.status === "delivered" ? "success" : ch.status === "cancelled" ? "destructive" : "outline"}>
+                        {ch.status}
+                      </Badge>
+                      <Link href={`/b2b/challans/${ch.id}/print`} target="_blank">
+                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">
+                          <Printer className="h-3.5 w-3.5 mr-1" />
+                          {locale === "bn" ? "প্রিন্ট" : "Print"}
                         </Button>
                       </Link>
                     </div>
@@ -641,6 +858,139 @@ export default function SaleDetailPage({ params }: { params: Promise<{ id: strin
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+      {/* Create Challan Modal */}
+      {showChallanModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-4">
+          <div className="bg-card border border-border rounded-xl shadow-xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-center gap-3 text-primary">
+              <Truck className="h-6 w-6" />
+              <h2 className="text-lg font-bold">
+                {locale === "bn" ? "নতুন ডেলিভারি চালান তৈরি" : "Create Delivery Challan"}
+              </h2>
+            </div>
+
+            {challanError && (
+              <div className="p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-lg text-xs font-medium">
+                {challanError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateChallan} className="space-y-4">
+              <div className="space-y-3">
+                <p className="text-xs font-semibold text-muted-foreground uppercase">
+                  {locale === "bn" ? "চালানকৃত পণ্যের পরিমাণ" : "Items to Deliver"}
+                </p>
+                <div className="space-y-2 max-h-48 overflow-y-auto border border-border rounded-lg p-2">
+                  {(deliverySummary.length > 0
+                    ? deliverySummary
+                    : (sale?.items || []).map((si) => ({
+                        saleItemId: si.id,
+                        variantName: si.variant?.product?.name || "Product",
+                        sku: si.variant?.sku || "",
+                        unitName: si.productUnit?.unitName || si.variant?.product?.baseUnit || null,
+                        soldQuantity: parseFloat(String(si.quantity)) || 0,
+                        deliveredQuantity: 0,
+                        remainingToDeliver: parseFloat(String(si.quantity)) || 0,
+                      }))
+                  ).map((it) => (
+                    <div key={it.saleItemId} className="flex items-center justify-between text-xs py-1">
+                      <div className="flex-1">
+                        <div className="font-medium text-foreground">{it.variantName}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {locale === "bn" ? "বাকি আছে" : "Remaining"}: {it.remainingToDeliver} {it.unitName || ""}
+                        </div>
+                      </div>
+                      <div className="w-24">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={it.remainingToDeliver}
+                          value={challanQuantities[it.saleItemId] ?? it.remainingToDeliver}
+                          onChange={(e) => {
+                            const val = Math.min(it.remainingToDeliver, Math.max(0, parseInt(e.target.value, 10) || 0));
+                            setChallanQuantities((prev) => ({
+                              ...prev,
+                              [it.saleItemId]: val,
+                            }));
+                          }}
+                          className="h-8 text-xs font-mono"
+                          disabled={it.remainingToDeliver <= 0}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-foreground block mb-1">
+                    {locale === "bn" ? "গাড়ির নম্বর" : "Vehicle Number"}
+                  </label>
+                  <Input
+                    value={vehicleNumber}
+                    onChange={(e) => setVehicleNumber(e.target.value)}
+                    placeholder="e.g. Dhaka Metro-Ka 12-3456"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-foreground block mb-1">
+                    {locale === "bn" ? "চালকের নাম" : "Driver Name"}
+                  </label>
+                  <Input
+                    value={driverName}
+                    onChange={(e) => setDriverName(e.target.value)}
+                    placeholder="e.g. Rafiqul Islam"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-foreground block mb-1">
+                    {locale === "bn" ? "চালকের ফোন" : "Driver Phone"}
+                  </label>
+                  <Input
+                    value={driverPhone}
+                    onChange={(e) => setDriverPhone(e.target.value)}
+                    placeholder="e.g. 01712345678"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-foreground block mb-1">
+                    {locale === "bn" ? "নোট" : "Notes"}
+                  </label>
+                  <Input
+                    value={challanNotes}
+                    onChange={(e) => setChallanNotes(e.target.value)}
+                    placeholder="Optional remarks"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-border">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowChallanModal(false)}
+                  disabled={challanLoading}
+                >
+                  {strings.common.cancel}
+                </Button>
+                <Button type="submit" disabled={challanLoading}>
+                  {challanLoading
+                    ? locale === "bn" ? "তৈরি হচ্ছে..." : "Creating..."
+                    : locale === "bn" ? "চালান তৈরি করুন" : "Create Challan"}
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

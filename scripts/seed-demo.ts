@@ -17,6 +17,9 @@ import { UsersService } from "../apps/api/dist/modules/users/users.service.js";
 import { RolesService } from "../apps/api/dist/modules/roles/roles.service.js";
 import { UnitsService } from "../apps/api/dist/modules/catalog/units.service.js";
 import { VariantsService } from "../apps/api/dist/modules/catalog/variants.service.js";
+import { CustomerGroupsService } from "../apps/api/dist/modules/b2b/customer-groups.service.js";
+import { QuotationsService } from "../apps/api/dist/modules/b2b/quotations.service.js";
+import { TenantContextService } from "../apps/api/dist/common/database/tenant-context.service.js";
 import { v7 as uuidv7 } from "uuid";
 import argon2 from "argon2";
 import {
@@ -96,7 +99,7 @@ async function seedChemicalDemoTenant(app: any) {
 
   const tId = signup.tenantId;
   const bId = signup.branchId;
-  const oId = signup.ownerUserId;
+  const oId = signup.ownerId || signup.ownerUserId;
 
   const roles = await rolesService.findMany(tId);
   const cashierRole = roles.find((r: any) => r.name === "Cashier");
@@ -112,7 +115,7 @@ async function seedChemicalDemoTenant(app: any) {
   }
 
   // Register for POS
-  await regs.create(tId, { branchId: bId, name: "Main Counter", code: "REG01" }, oId);
+  const mainReg = await regs.create(tId, { branchId: bId, name: "Main Counter", code: "REG01" }, oId);
 
   // 1. HCl: Base l, Decimal yes, ৳45/l, Units: 5L can (5), Drum (200, override ৳8,500)
   const hcl = await prods.create(
@@ -240,6 +243,177 @@ async function seedChemicalDemoTenant(app: any) {
     },
     oId,
   );
+
+  // --- B2B Seed ---
+  const customerGroupsService = app.get(CustomerGroupsService);
+  const customersService = app.get(CustomersService);
+  const quotationsService = app.get(QuotationsService);
+  const tenantContext = app.get(TenantContextService);
+
+  // 1. Customer Groups
+  const wholesaleGroup = await customerGroupsService.create(
+    tId,
+    {
+      name: "পাইকারি",
+      discountBp: 500,
+      creditDays: 30,
+      isActive: true,
+    },
+    oId,
+  );
+
+  const dealerGroup = await customerGroupsService.create(
+    tId,
+    {
+      name: "ডিলার",
+      discountBp: 800,
+      creditDays: 45,
+      isActive: true,
+    },
+    oId,
+  );
+
+  // 2. Group price for "ডিলার": HCl drum ৳7,900
+  await customerGroupsService.setPrices(
+    tId,
+    dealerGroup.id,
+    {
+      prices: [
+        {
+          variantId: hclVariant.id,
+          productUnitId: hclDrum.id,
+          priceMinor: 790000,
+        },
+      ],
+    },
+    oId,
+  );
+
+  // 3. Business customers
+  const rahmanCustomer = await customersService.create(
+    tId,
+    {
+      name: "রহমান টেক্সটাইল লিমিটেড",
+      phone: "+8801811223344",
+      customerType: "business",
+      customerGroupId: wholesaleGroup.id,
+      creditLimitMinor: 20000000, // ৳2,00,000
+      businessName: "রহমান টেক্সটাইল লিমিটেড",
+      binNumber: "001234567-0101",
+      tradeLicenseNo: "TRAD/DSCC/012345/2024",
+      contactPerson: "মোঃ মিজানুর রহমান",
+      billingAddress: "প্লট ১২, ব্লক বি, তেজগাঁও শিল্প এলাকা, ঢাকা",
+      deliveryAddress: "ফ্যাক্টরি ইউনিট ২, শ্রীপুর, গাজীপুর",
+    },
+    oId,
+  );
+
+  const karimCustomer = await customersService.create(
+    tId,
+    {
+      name: "করিম কেমিক্যাল ডিলার",
+      phone: "+8801911223344",
+      customerType: "business",
+      customerGroupId: dealerGroup.id,
+      creditLimitMinor: 50000000, // ৳5,00,000
+      businessName: "করিম কেমিক্যাল ট্রেডার্স",
+      binNumber: "009876543-0202",
+      tradeLicenseNo: "TRAD/DNCC/054321/2023",
+      contactPerson: "আব্দুল করিম",
+      billingAddress: "দোকান ৪, কেমিক্যাল মার্কেট, মিটফোর্ড, ঢাকা",
+      deliveryAddress: "গোডাউন ৩, কদমতলী, ঢাকা",
+    },
+    oId,
+  );
+
+  // 4. One sent quotation for "করিম কেমিক্যাল ডিলার": 1 HCl drum and 2 bags caustic soda
+  const quotation = await quotationsService.create(
+    tId,
+    oId,
+    {
+      customerId: karimCustomer.id,
+      branchId: bId,
+      notes: "বার্ষিক পাইকারি সরবরাহের জন্য বিশেষ মূল্য প্রস্তাবনা।",
+      items: [
+        {
+          variantId: hclVariant.id,
+          productUnitId: hclDrum.id,
+          quantity: "1",
+        },
+        {
+          variantId: csVariant.id,
+          productUnitId: csBag.id,
+          quantity: "2",
+        },
+      ],
+    },
+  );
+
+  await quotationsService.markSent(tId, quotation.id);
+
+  // 5. One old due sale 45 days ago for "রহমান টেক্সটাইল লিমিটেড", so aging report shows data
+  const shiftsService = app.get(ShiftsService);
+  const salesService = app.get(SalesService);
+
+  const oldDate = new Date(Date.now() - 45 * 86_400_000);
+  const oldDueDate = new Date(oldDate.getTime() + 30 * 86_400_000); // 15 days ago
+
+  const sOld = await shiftsService.open(
+    tId,
+    { registerId: mainReg.id, branchId: bId, openingCashMinor: 0, notes: "Old shift" },
+    oId,
+  );
+
+  const oldSale = await salesService.create(
+    tId,
+    {
+      id: uuidv7(),
+      shiftId: sOld.id,
+      branchId: bId,
+      customerId: rahmanCustomer.id,
+      customerGroupId: wholesaleGroup.id,
+      expectedTotalMinor: 342000, // 10 cartons DW: 10 * 12 * ৳30 - 5% (500 bp) = 360000 - 18000 = ৳3,420 = 342000 minor
+      items: [
+        {
+          variantId: dwVariant.id,
+          productUnitId: dwCarton.id,
+          quantity: "10",
+        },
+      ],
+      payments: [
+        {
+          paymentMethod: "bank_transfer",
+          amountMinor: 100000, // ৳1,000 paid, ৳2,420 due
+          reference: "TRF-987654",
+        },
+      ],
+      notes: "পূর্ববর্তী বাকিতে বিক্রয় (৪৫ দিন আগের চালান)",
+    },
+    oId,
+    undefined,
+    { isOwner: true, permissions: ["*"] },
+  );
+
+  await shiftsService.close(tId, sOld.id, { closingCashMinor: 0, notes: "Closed" }, oId);
+
+  const { adminUrl } = getTargetDbInfo();
+  const adminClient = new PrismaClient({ datasources: { db: { url: adminUrl } } });
+  await adminClient.sale.update({
+    where: { id: oldSale.id },
+    data: {
+      occurredAt: oldDate,
+      createdAt: oldDate,
+      dueDate: oldDueDate,
+    },
+  });
+  await adminClient.shift.update({
+    where: { id: sOld.id },
+    data: {
+      openedAt: oldDate,
+      closedAt: oldDate,
+    },
+  });
+  await adminClient.$disconnect();
 
   return signup;
 }
@@ -463,10 +637,10 @@ async function runSeeder() {
 
 runSeeder()
   .then((res) => {
-    process.stdout.write(`Demo data successfully seeded for tenant ${res.tenantId} (${res.ownerEmail})\n`);
+    console.log(`Demo data successfully seeded for tenant ${res.tenantId} (${res.ownerEmail})`);
     process.exit(0);
   })
   .catch((err) => {
-    process.stderr.write(`Seeding failed: ${err.message}\n${err.stack}\n`);
+    console.error("SEEDING_FAILED:", err);
     process.exit(1);
   });

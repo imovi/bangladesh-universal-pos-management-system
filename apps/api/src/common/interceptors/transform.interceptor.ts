@@ -16,20 +16,26 @@ if (typeof BigInt !== "undefined" && !(BigInt.prototype as any).toJSON) {
   };
 }
 
-function sanitizeForJson(value: any): any {
+function sanitizeForJson(value: any, stack = new Set()): any {
   if (value === null || value === undefined) return value;
   if (typeof value === "bigint") return Number(value);
   if (typeof value === "object") {
-    if (value instanceof Date) return value;
-    if ("toFixed" in value && typeof value.toFixed === "function") {
-      return Number(value.toString());
+    if (stack.has(value)) return undefined;
+    stack.add(value);
+    try {
+      if (value instanceof Date) return value;
+      if ("toFixed" in value && typeof value.toFixed === "function") {
+        return Number(value.toString());
+      }
+      if (Array.isArray(value)) return value.map((v) => sanitizeForJson(v, stack));
+      const sanitized: Record<string, any> = {};
+      for (const key of Object.keys(value)) {
+        sanitized[key] = sanitizeForJson(value[key], stack);
+      }
+      return sanitized;
+    } finally {
+      stack.delete(value);
     }
-    if (Array.isArray(value)) return value.map(sanitizeForJson);
-    const sanitized: Record<string, any> = {};
-    for (const key of Object.keys(value)) {
-      sanitized[key] = sanitizeForJson(value[key]);
-    }
-    return sanitized;
   }
   return value;
 }

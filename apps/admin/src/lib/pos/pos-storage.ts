@@ -6,6 +6,7 @@ export interface StoredCart {
   customerId?: string;
   customerName?: string;
   customerPhone?: string;
+  businessName?: string;
   billDiscount?: CartLineDiscount;
   notes?: string;
   updatedAt: string;

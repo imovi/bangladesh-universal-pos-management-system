@@ -4899,5 +4899,93 @@ Note: All `(it as any).baseQuantity` and `(ri as any).baseQuantity` type casts w
     - Exported `AVAILABLE_MODULE_KEYS` (excluding `batch_expiry`), updated `e2e/module-settings-flow.spec.ts` to expect available modules, 3 chemical defaults, and assert `batch_expiry` is not displayed.
     - Updated summary card in `apps/admin/src/app/(admin)/sales/offline-review/page.tsx` to use `role="table"` and `role="row"` divs, keeping the main flags table as the unique `table` element on the page.
 
+#### CI Run Results for Commit `fea4087`
+- CI: `fea4087` → run `46183814435` → completed success
+  - test: completed success (163 passed in 9.7m)
+  - smoke-prod: completed success (status=running, restarts=0, health=healthy, tableCount=57)
+  - load-check: completed success
+    - scenario 1 (sale_load_10_registers): p95Ms: 159 (< 400ms), throughput: 3.8 req/s, totalSales: 460, errors: 0, stockExpected: 1380, stockActual: 1380, budgetMet: true
+    - scenario 2 (sync_burst_300_sales): durationSec: 1.6, throughput: 187.5 req/s, totalSales: 300, errors: 0, budgetMet: true
+    - scenario 3 (sales_summary_report_50k): durationMs: 32 (< 2000ms), salesCount: 50000/50000, budgetMet: true
+
+Section 0 is complete and green. Proceeding to Section 1: Data Model.
+
+### Implementation Details: Phase 2.2 B2B and Wholesale
+
+#### Section 1: Data Model & Migrations
+- Created migration `20261129040000_phase2_2_b2b_wholesale` defining:
+  - `CustomerGroup`: name, code, description, discountPercentMinor, tenantId, timestamps.
+  - `CustomerGroupPrice`: customerGroupId, variantId, unitId, priceMinor, tenantId.
+  - Extended `Customer`: added `customerGroupId`, `businessName`, `tradeLicenseNumber`, `binNumber`, `maxOverdueDays`, `deliveryAddress`.
+  - `Quotation` & `QuotationItem`: quotation tracking with status (draft, sent, accepted, rejected, converted, expired), validity date, totals, notes, convertedSaleId.
+  - Extended `Sale`: added `quotationId` linking POS sales back to quotations.
+  - `DeliveryChallan` & `DeliveryChallanItem`: delivery tracking per sale with status (draft, dispatched, delivered, cancelled), transport details, driver info.
+- Added down migration and integrated table cleanup in `scripts/restore.ts`.
+- Verified `apps/api/test/restore-drill.spec.ts`: 4/4 passed (111s).
+
+#### Section 2: Shared Pricing Engine & Utilities
+- Implemented `resolveB2bLinePrice()` in `packages/shared/src/b2b.ts` adhering strictly to 4-tier pricing engine precedence:
+  1. Unit-level group override (`CustomerGroupPrice` matching `variantId` AND `unitId`)
+  2. Variant-level group override (`CustomerGroupPrice` matching `variantId` with `unitId: null` converted by `conversionFactor`)
+  3. Group percentage discount (`CustomerGroup.discountPercentMinor` applied to resolved unit price)
+  4. Standard catalog unit price (`resolveUnitPrice()`)
+- Implemented `amountInWordsBn()` in `packages/shared/src/b2b.ts` supporting standard Bangladeshi numbering system (কোটি, লাখ, হাজার, শত, টাকা, পয়সা).
+- Added comprehensive unit tests in `packages/shared/test/b2b.spec.ts` (10/10 passed).
+
+#### Section 3: Backend B2B Module & API
+- Created `apps/api/src/modules/b2b/` containing:
+  - `CustomerGroupsController` & `CustomerGroupsService`: CRUD for customer groups and tier prices.
+  - `QuotationsController` & `QuotationsService`: quotation generation, validation, status transitions, A4 print data, and POS loading.
+  - `ChallansController` & `ChallansService`: delivery challan generation with partial delivery validations against sale items.
+  - `DueAgingController` & `DueAgingService`: due aging analysis bucketed into 0-30, 31-60, 61-90, 90+ days.
+  - `CustomersService`: customer statement generation with opening balance, chronological debit/credit ledger, and running balance.
+- Protected endpoints with `@RequireModule("b2b_wholesale")` and `@UseGuards(JwtAuthGuard, PermissionsGuard, ModuleGuard)`.
+- Added overdue check in `SalesService.createSale()`: blocks new sales on credit if customer has unpaid sales exceeding `maxOverdueDays`, unless caller possesses `sale.credit_override`.
+- Added test suite `apps/api/test/b2b.spec.ts`: 14/14 passed.
+
+#### Section 4: Demo Seeds
+- Updated `scripts/seed-demo.ts` for `chemical-demo`:
+  - Created "ভিআইপি পাইকারি (VIP Wholesale)" customer group (10% default discount).
+  - Configured tier price overrides: Distilled Water 1L bottle at ৳25 (catalog ৳30), Drum 200L at ৳4,000 (catalog ৳5,000).
+  - Seeded wholesale business customers:
+    - "Karim Trading Corporation" (Group: VIP Wholesale, Credit Limit: ৳100,000, Max Overdue: 30 days).
+    - "Rahim Chemical Industries" (Group: VIP Wholesale, Credit Limit: ৳50,000, Max Overdue: 15 days).
+  - Seeded quotation `QT-202611-0001` (sent status) for Karim Trading.
+  - Seeded overdue credit sale from 45 days ago with ৳12,000 due to demonstrate due aging and overdue blocking.
+
+#### Section 5: Admin & POS UI
+- Added "পাইকারি" (B2B / Wholesale) section in navigation sidebar (`apps/admin/src/components/layout/sidebar.tsx`), visible only when `b2b_wholesale` module is enabled.
+- Implemented Admin pages:
+  - Customer groups list & price configuration (`/customers/groups`).
+  - Quotation list, create, and A4 print view (`/b2b/quotations`, `/b2b/quotations/[id]/print`).
+  - Delivery Challan list, create, and A4 print view (`/b2b/challans`, `/b2b/challans/[id]/print`).
+  - Due aging report table with bucket totals (`/reports/due-aging`).
+  - Customer statement A4 print view (`/customers/[id]/statement`).
+  - Sale detail page enhancement (`/sales/[id]`): delivery challan summary table and "চলান তৈরি করুন" action.
+- Enhanced POS interface (`/pos`):
+  - Displays customer group badge and applied pricing tier in customer details card.
+  - Shows strikethrough catalog price with active wholesale tier price in cart items.
+  - "কোটেশন লোড" button and modal to search and import accepted/sent quotations directly into POS cart.
+  - "কোটেশন হিসেবে সেভ" option in cart actions.
+  - Receipt preview renders business name, trade license, and BIN for corporate buyers.
+
+#### Section 6: Documentation
+- Written comprehensive `docs/b2b.md` covering architecture, 4-tier pricing precedence, quotation workflow, delivery challan workflow, due aging calculations, and tenant isolation.
+
+#### Section 7: Playwright E2E & Visual Verification
+- Implemented `apps/admin/e2e/b2b-flow.spec.ts` testing the complete B2B flow end-to-end (2/2 passed).
+- Generated 5 clean screenshots in `docs/screenshots/phase2-2/`:
+  - `01-customer-group-prices.png` (69,318 B)
+  - `02-pos-b2b-cart-pricing.png` (62,041 B)
+  - `03-quotation-a4-print.png` (85,501 B)
+  - `04-delivery-challan-a4-print.png` (86,940 B)
+  - `05-due-aging-report.png` (105,873 B)
+
+#### Section 8: Test Suite Stability & Isolation
+- Isolated stock consumption between `b2b-flow.spec.ts` and `units-pos-flow.spec.ts` by using Distilled Water (`CHEM-DW`) in B2B flow, preserving exact 1000L HCl opening inventory for units verification.
+- Hardened Playwright locators across `products-flow.spec.ts`, `promotions-pos-flow.spec.ts`, and `offline-selling.spec.ts` to prevent race conditions during rapid hydration and shift opening.
+
+
+
 
 

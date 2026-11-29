@@ -64,6 +64,12 @@ model Tenant {
   loyaltyLedger              LoyaltyLedger[]
   productUnits               ProductUnit[]
   variantUnitPrices          VariantUnitPrice[]
+  customerGroups             CustomerGroup[]
+  customerGroupPrices        CustomerGroupPrice[]
+  quotations                 Quotation[]
+  quotationItems             QuotationItem[]
+  deliveryChallans           DeliveryChallan[]
+  deliveryChallanItems       DeliveryChallanItem[]
 
   @@map("tenants")
 }
@@ -92,6 +98,8 @@ model Branch {
   customerPaymentCounters CustomerPaymentCounter[]
   transfersSent           StockTransfer[] @relation("TransferSourceBranch")
   transfersReceived       StockTransfer[] @relation("TransferDestinationBranch")
+  quotations              Quotation[]
+  deliveryChallans        DeliveryChallan[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -126,6 +134,8 @@ model User {
   transfersSent    StockTransfer[] @relation("TransferSentByUser")
   transfersReceived StockTransfer[] @relation("TransferReceivedByUser")
   flagsResolved    SaleReviewFlag[] @relation("SaleReviewFlagResolvedBy")
+  quotationsCreated Quotation[]     @relation("QuotationCreatedBy")
+  challansCreated  DeliveryChallan[] @relation("ChallanCreatedBy")
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -424,6 +434,8 @@ model ProductVariant {
   saleReturnItems    SaleReturnItem[]
   transferItems      StockTransferItem[]
   unitPrices         VariantUnitPrice[]
+  customerGroupPrices CustomerGroupPrice[]
+  quotationItems     QuotationItem[]
 
   @@unique([tenantId, sku])
   @@index([tenantId])
@@ -681,17 +693,28 @@ model Customer {
   creditLimitMinor BigInt  @default(0) @map("credit_limit_minor")
   loyaltyPointsBalance Int @default(0) @map("loyalty_points_balance")
   birthDate       DateTime? @map("birth_date")
+  customerGroupId String?  @map("customer_group_id") @db.Uuid
+  customerType    String   @default("retail") @map("customer_type")
+  businessName    String?  @map("business_name")
+  binNumber       String?  @map("bin_number")
+  tradeLicenseNo  String?  @map("trade_license_no")
+  contactPerson   String?  @map("contact_person")
+  billingAddress  String?  @map("billing_address")
+  deliveryAddress String?  @map("delivery_address")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
   tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customerGroup CustomerGroup? @relation(fields: [customerGroupId], references: [id], onDelete: SetNull)
   sales    Sale[]
   payments CustomerPayment[]
+  quotations Quotation[]
   couponUsages CouponUsage[]
   loyaltyLedger LoyaltyLedger[]
 
   @@unique([tenantId, phone])
   @@index([tenantId])
+  @@index([customerGroupId])
   @@index([name])
   @@index([phone])
   @@map("customers")
@@ -805,6 +828,9 @@ model Sale {
   pointsEarned     Int       @default(0) @map("points_earned")
   pointsRedeemed   Int       @default(0) @map("points_redeemed")
   pointsRedeemedMinor BigInt @default(0) @map("points_redeemed_minor")
+  quotationId      String?   @map("quotation_id") @db.Uuid
+  customerGroupId  String?   @map("customer_group_id") @db.Uuid
+  dueDate          DateTime? @map("due_date")
   createdAt        DateTime  @default(now()) @map("created_at")
 
   tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -813,6 +839,9 @@ model Sale {
   cashierUser User          @relation("SaleCashier", fields: [cashierUserId], references: [id], onDelete: Restrict)
   voidedUser  User?         @relation("SaleVoidedBy", fields: [voidedByUserId], references: [id], onDelete: SetNull)
   customer    Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerGroup CustomerGroup? @relation(fields: [customerGroupId], references: [id], onDelete: SetNull)
+  quotation   Quotation?    @relation("SaleQuotation", fields: [quotationId], references: [id], onDelete: SetNull)
+  convertedFromQuotation Quotation? @relation("QuotationConvertedSale")
   items       SaleItem[]
   payments    SalePayment[]
   returns     SaleReturn[]  @relation("SaleReturns")
@@ -822,6 +851,7 @@ model Sale {
   billPromotion Promotion? @relation("BillPromotionSales", fields: [billPromotionId], references: [id], onDelete: SetNull)
   couponUsages  CouponUsage[]
   loyaltyLedger LoyaltyLedger[]
+  challans    DeliveryChallan[]
 
   @@unique([tenantId, invoiceNumber])
   @@unique([tenantId, offlineInvoiceNumber])
@@ -830,6 +860,9 @@ model Sale {
   @@index([branchId])
   @@index([cashierUserId])
   @@index([customerId])
+  @@index([customerGroupId])
+  @@index([quotationId])
+  @@index([dueDate])
   @@index([status])
   @@index([occurredAt])
   @@index([createdAt])
@@ -866,6 +899,7 @@ model SaleItem {
   promotion   Promotion?     @relation(fields: [promotionId], references: [id], onDelete: SetNull)
   productUnit ProductUnit?   @relation(fields: [productUnitId], references: [id], onDelete: SetNull)
   returnItems SaleReturnItem[]
+  challanItems DeliveryChallanItem[]
 
   @@index([tenantId])
   @@index([saleId])
@@ -1315,6 +1349,8 @@ model ProductUnit {
   saleItems      SaleItem[]
   purchaseOrderItems PurchaseOrderItem[]
   goodsReceiptItems  GoodsReceiptItem[]
+  customerGroupPrices CustomerGroupPrice[]
+  quotationItems     QuotationItem[]
 
   @@unique([productId, name])
   @@index([tenantId])
@@ -1340,6 +1376,161 @@ model VariantUnitPrice {
   @@index([variantId])
   @@index([productUnitId])
   @@map("variant_unit_prices")
+}
+
+model CustomerGroup {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  name       String
+  discountBp Int      @default(0) @map("discount_bp")
+  creditDays Int      @default(0) @map("credit_days")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  tenant     Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customers  Customer[]
+  prices     CustomerGroupPrice[]
+  sales      Sale[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("customer_groups")
+}
+
+model CustomerGroupPrice {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  tenantId        String         @map("tenant_id") @db.Uuid
+  customerGroupId String         @map("customer_group_id") @db.Uuid
+  variantId       String         @map("variant_id") @db.Uuid
+  productUnitId   String?        @map("product_unit_id") @db.Uuid
+  priceMinor      BigInt         @map("price_minor")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  tenant          Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customerGroup   CustomerGroup  @relation(fields: [customerGroupId], references: [id], onDelete: Cascade)
+  variant         ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  productUnit     ProductUnit?   @relation(fields: [productUnitId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([customerGroupId])
+  @@index([variantId])
+  @@index([productUnitId])
+  @@map("customer_group_prices")
+}
+
+model Quotation {
+  id              String          @id @default(uuid(7)) @db.Uuid
+  tenantId        String          @map("tenant_id") @db.Uuid
+  quotationNumber String          @map("quotation_number")
+  customerId      String          @map("customer_id") @db.Uuid
+  branchId        String          @map("branch_id") @db.Uuid
+  status          String          @default("draft") // draft, sent, accepted, converted, expired, cancelled
+  validUntil      DateTime        @map("valid_until")
+  notes           String?
+  subtotalMinor   BigInt          @map("subtotal_minor")
+  discountMinor   BigInt          @default(0) @map("discount_minor")
+  taxMinor        BigInt          @default(0) @map("tax_minor")
+  totalMinor      BigInt          @map("total_minor")
+  createdByUserId String          @map("created_by_user_id") @db.Uuid
+  convertedSaleId String?         @unique @map("converted_sale_id") @db.Uuid
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer        Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  branch          Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdByUser   User            @relation("QuotationCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  convertedSale   Sale?           @relation("QuotationConvertedSale", fields: [convertedSaleId], references: [id], onDelete: SetNull)
+  items           QuotationItem[]
+  sales           Sale[]          @relation("SaleQuotation")
+
+  @@unique([tenantId, quotationNumber])
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([branchId])
+  @@index([status])
+  @@index([validUntil])
+  @@index([createdAt])
+  @@map("quotations")
+}
+
+model QuotationItem {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  quotationId    String         @map("quotation_id") @db.Uuid
+  variantId      String         @map("variant_id") @db.Uuid
+  productUnitId  String?        @map("product_unit_id") @db.Uuid
+  unitName       String?        @map("unit_name")
+  unitFactor     Decimal?       @map("unit_factor") @db.Decimal(14, 3)
+  quantity       Decimal        @db.Decimal(14, 3)
+  baseQuantity   Decimal        @map("base_quantity") @db.Decimal(14, 3)
+  unitPriceMinor BigInt         @map("unit_price_minor")
+  discountMinor  BigInt         @default(0) @map("discount_minor")
+  taxRateBp      Int            @default(0) @map("tax_rate_bp")
+  taxMinor       BigInt         @default(0) @map("tax_minor")
+  totalMinor     BigInt         @map("total_minor")
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  quotation      Quotation      @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  variant        ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  productUnit    ProductUnit?   @relation(fields: [productUnitId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([quotationId])
+  @@index([variantId])
+  @@index([productUnitId])
+  @@map("quotation_items")
+}
+
+model DeliveryChallan {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  tenantId        String                @map("tenant_id") @db.Uuid
+  challanNumber   String                @map("challan_number")
+  saleId          String                @map("sale_id") @db.Uuid
+  branchId        String                @map("branch_id") @db.Uuid
+  deliveryAddress String?               @map("delivery_address")
+  vehicleNo       String?               @map("vehicle_no")
+  driverName      String?               @map("driver_name")
+  driverPhone     String?               @map("driver_phone")
+  notes           String?
+  status          String                @default("issued") // issued, delivered, cancelled
+  deliveredAt     DateTime?             @map("delivered_at")
+  createdByUserId String                @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime              @default(now()) @map("created_at")
+  updatedAt       DateTime              @updatedAt @map("updated_at")
+
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale            Sale                  @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  branch          Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdByUser   User                  @relation("ChallanCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  items           DeliveryChallanItem[]
+
+  @@unique([tenantId, challanNumber])
+  @@index([tenantId])
+  @@index([saleId])
+  @@index([branchId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("delivery_challans")
+}
+
+model DeliveryChallanItem {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  tenantId   String          @map("tenant_id") @db.Uuid
+  challanId  String          @map("challan_id") @db.Uuid
+  saleItemId String          @map("sale_item_id") @db.Uuid
+  quantity   Decimal         @db.Decimal(14, 3)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  challan    DeliveryChallan @relation(fields: [challanId], references: [id], onDelete: Cascade)
+  saleItem   SaleItem        @relation(fields: [saleItemId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([challanId])
+  @@index([saleItemId])
+  @@map("delivery_challan_items")
 }
 
 

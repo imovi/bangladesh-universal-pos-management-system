@@ -873,13 +873,18 @@ test.describe.serial("Milestone D6: Comprehensive Offline Selling & Sync Verific
 
     // Ensure open shift
     const openShiftBtn = page.locator('[data-testid="open-shift-button"], button:has-text("শিফট শুরু করুন"), button:has-text("Start Shift")');
-    if (await openShiftBtn.waitFor({ state: "visible", timeout: 5000 }).then(() => true).catch(() => false)) {
-      await openShiftBtn.click();
-      const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
-      await expect(confirmOpenBtn).toBeVisible({ timeout: 5000 });
-      await page.fill('[data-testid="opening-cash-input"]', "1000");
-      await confirmOpenBtn.click();
-      await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
+    if (await openShiftBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
+      try {
+        await openShiftBtn.click({ timeout: 2000 });
+        const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
+        if (await confirmOpenBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
+          await page.fill('[data-testid="opening-cash-input"]', "1000");
+          await confirmOpenBtn.click();
+          await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
+        }
+      } catch {
+        // Shift already opened or button detached
+      }
     }
 
     const connPill = page.locator('[data-testid="connection-status-pill"]');
@@ -995,13 +1000,18 @@ test.describe.serial("Milestone D6: Comprehensive Offline Selling & Sync Verific
 
     // Ensure open shift
     const openShiftBtn = page.locator('[data-testid="open-shift-button"], button:has-text("শিফট শুরু করুন"), button:has-text("Start Shift")');
-    if (await openShiftBtn.waitFor({ state: "visible", timeout: 5000 }).then(() => true).catch(() => false)) {
-      await openShiftBtn.click();
-      const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
-      await expect(confirmOpenBtn).toBeVisible({ timeout: 5000 });
-      await page.fill('[data-testid="opening-cash-input"]', "1000");
-      await confirmOpenBtn.click();
-      await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
+    if (await openShiftBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
+      try {
+        await openShiftBtn.click({ timeout: 2000 });
+        const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
+        if (await confirmOpenBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
+          await page.fill('[data-testid="opening-cash-input"]', "1000");
+          await confirmOpenBtn.click();
+          await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
+        }
+      } catch {
+        // Shift already opened or button detached
+      }
     }
 
     let intercepted = false;

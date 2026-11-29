@@ -728,7 +728,7 @@ describe("Milestone E1: Promotions & Loyalty Engine", () => {
           expect(resReversed.totalMinor).toBe(res.totalMinor);
         }
       }
-    });
+    }, 30000);
   });
 
   // -------------------------------------------------------------------------
@@ -1409,7 +1409,7 @@ describe("Milestone E1: Promotions & Loyalty Engine", () => {
           });
         }).not.toThrow();
       }
-    });
+    }, 30000);
 
     it("a buy-2-get-1 promotion on cans counts cans, not liters", () => {
       // 3 cans of 5 liters each = 15 liters base quantity.

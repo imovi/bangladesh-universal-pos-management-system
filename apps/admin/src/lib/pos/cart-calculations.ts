@@ -24,6 +24,7 @@ export interface CartItem {
   size?: string;
   color?: string;
   unitPriceMinor: number;
+  catalogPriceMinor?: number;
   overrideUnitPriceMinor?: number;
   quantity: number;
   taxRateBp: number;

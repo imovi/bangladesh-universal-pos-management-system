@@ -194,6 +194,12 @@ export async function runRestore(options: RestoreOptions = {}): Promise<RestoreR
       "stock_movements",
       "loyalty_ledger",
       "audit_logs",
+      "customer_groups",
+      "customer_group_prices",
+      "quotations",
+      "quotation_items",
+      "delivery_challans",
+      "delivery_challan_items",
     ];
 
     const rowCounts: Record<string, number> = {};

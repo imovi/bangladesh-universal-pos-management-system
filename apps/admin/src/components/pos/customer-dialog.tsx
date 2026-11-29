@@ -16,6 +16,15 @@ export interface SelectedCustomer {
   creditLimitMinor?: number;
   currentDueMinor?: number;
   loyaltyPointsBalance?: number;
+  customerType?: string;
+  businessName?: string;
+  customerGroupId?: string;
+  customerGroup?: {
+    id: string;
+    name: string;
+    discountBp: number;
+    creditDays: number;
+  } | null;
 }
 
 interface CustomerDialogProps {
@@ -297,6 +306,10 @@ export function CustomerDialog({
                           creditLimitMinor: Number(c.creditLimitMinor || 0),
                           currentDueMinor: Number(c.currentDueMinor || 0),
                           loyaltyPointsBalance: Number(c.loyaltyPointsBalance || 0),
+                          customerType: c.customerType,
+                          businessName: c.businessName,
+                          customerGroupId: c.customerGroupId,
+                          customerGroup: c.customerGroup,
                         });
                         onClose();
                       }}

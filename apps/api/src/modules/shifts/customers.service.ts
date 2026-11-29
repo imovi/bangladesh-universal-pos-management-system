@@ -3,10 +3,12 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { TenantContextService } from "../../common/database/tenant-context.service.js";
 import { AuditService } from "../audit/audit.service.js";
+import { ModulesService } from "../modules/modules.service.js";
 import {
   CreateCustomerDto,
   UpdateCustomerDto,
@@ -31,6 +33,7 @@ export class CustomersService {
   constructor(
     private readonly tenantContext: TenantContextService,
     private readonly auditService: AuditService,
+    private readonly modulesService: ModulesService,
   ) {}
 
   private async checkPhoneConflict(
@@ -52,6 +55,27 @@ export class CustomersService {
     userId?: string,
     ip?: string,
   ) {
+    const hasB2bField =
+      dto.customerGroupId !== undefined ||
+      (dto.customerType !== undefined && dto.customerType !== "retail") ||
+      dto.businessName !== undefined ||
+      dto.binNumber !== undefined ||
+      dto.tradeLicenseNo !== undefined ||
+      dto.contactPerson !== undefined ||
+      dto.billingAddress !== undefined ||
+      dto.deliveryAddress !== undefined;
+
+    if (hasB2bField) {
+      const isB2bActive = await this.modulesService.isModuleActiveForTenant(tenantId, "b2b_wholesale");
+      if (!isB2bActive) {
+        throw new ForbiddenException({
+          code: "MODULE_DISABLED",
+          message: "পাইকারি ও করপোরেট বিক্রয় মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+          moduleKey: "b2b_wholesale",
+        });
+      }
+    }
+
     const normalizedPhone = normalizePhone(dto.phone);
 
     return this.tenantContext.runWithTenant(tenantId, async (tx) => {
@@ -73,6 +97,14 @@ export class CustomersService {
           address: dto.address,
           notes: dto.notes,
           creditLimitMinor: dto.creditLimitMinor !== undefined ? BigInt(dto.creditLimitMinor) : 0n,
+          customerGroupId: dto.customerGroupId !== undefined ? (dto.customerGroupId || null) : null,
+          customerType: dto.customerType || "retail",
+          businessName: dto.businessName || null,
+          binNumber: dto.binNumber || null,
+          tradeLicenseNo: dto.tradeLicenseNo || null,
+          contactPerson: dto.contactPerson || null,
+          billingAddress: dto.billingAddress || null,
+          deliveryAddress: dto.deliveryAddress || null,
         },
       });
 
@@ -100,6 +132,27 @@ export class CustomersService {
     userId?: string,
     ip?: string,
   ) {
+    const hasB2bField =
+      dto.customerGroupId !== undefined ||
+      (dto.customerType !== undefined && dto.customerType !== "retail") ||
+      dto.businessName !== undefined ||
+      dto.binNumber !== undefined ||
+      dto.tradeLicenseNo !== undefined ||
+      dto.contactPerson !== undefined ||
+      dto.billingAddress !== undefined ||
+      dto.deliveryAddress !== undefined;
+
+    if (hasB2bField) {
+      const isB2bActive = await this.modulesService.isModuleActiveForTenant(tenantId, "b2b_wholesale");
+      if (!isB2bActive) {
+        throw new ForbiddenException({
+          code: "MODULE_DISABLED",
+          message: "পাইকারি ও করপোরেট বিক্রয় মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+          moduleKey: "b2b_wholesale",
+        });
+      }
+    }
+
     return this.tenantContext.runWithTenant(tenantId, async (tx) => {
       const existing = await tx.customer.findUnique({ where: { id } });
       if (!existing || existing.tenantId !== tenantId) {
@@ -124,6 +177,14 @@ export class CustomersService {
           address: dto.address,
           notes: dto.notes,
           creditLimitMinor: dto.creditLimitMinor !== undefined ? BigInt(dto.creditLimitMinor) : undefined,
+          customerGroupId: dto.customerGroupId !== undefined ? (dto.customerGroupId || null) : undefined,
+          customerType: dto.customerType !== undefined ? dto.customerType : undefined,
+          businessName: dto.businessName !== undefined ? (dto.businessName || null) : undefined,
+          binNumber: dto.binNumber !== undefined ? (dto.binNumber || null) : undefined,
+          tradeLicenseNo: dto.tradeLicenseNo !== undefined ? (dto.tradeLicenseNo || null) : undefined,
+          contactPerson: dto.contactPerson !== undefined ? (dto.contactPerson || null) : undefined,
+          billingAddress: dto.billingAddress !== undefined ? (dto.billingAddress || null) : undefined,
+          deliveryAddress: dto.deliveryAddress !== undefined ? (dto.deliveryAddress || null) : undefined,
         },
       });
 
@@ -149,6 +210,11 @@ export class CustomersService {
     return this.tenantContext.runWithTenant(tenantId, async (tx) => {
       const customer = await tx.customer.findUnique({
         where: { id },
+        include: {
+          customerGroup: {
+            select: { id: true, name: true, discountBp: true, creditDays: true },
+          },
+        },
       });
       if (!customer || customer.tenantId !== tenantId) {
         throw new NotFoundException("Customer not found");
@@ -194,6 +260,9 @@ export class CustomersService {
           take: limit,
           orderBy: sortBy === "dueBalance" ? { createdAt: sortOrder } : { [sortBy]: sortOrder },
           include: {
+            customerGroup: {
+              select: { id: true, name: true, discountBp: true, creditDays: true },
+            },
             sales: {
               where: { status: "completed", dueMinor: { gt: 0n } },
               select: { dueMinor: true },

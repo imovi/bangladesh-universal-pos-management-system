@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { v7 as uuidv7 } from "uuid";
-import { useAuth } from "@/lib/auth-context";
+import { useAuth, useModules } from "@/lib/auth-context";
 import { useTranslation } from "@/i18n/context";
 import { useTheme } from "next-themes";
 import { formatMoney } from "@/lib/utils";
@@ -91,6 +91,7 @@ import {
   ChevronDown,
   MoreHorizontal,
   LogOut,
+  FileText,
 } from "lucide-react";
 
 const ONLINE_SALE_TIMEOUT_MS = 6000;
@@ -98,6 +99,8 @@ const ONLINE_SALE_TIMEOUT_MS = 6000;
 export default function PosPage() {
   const router = useRouter();
   const { user, currentBranch, apiFetch, hasPermission, logout, isLoading: isAuthLoading } = useAuth();
+  const { isModuleActive } = useModules();
+  const isB2bActive = isModuleActive("b2b_wholesale");
   const { strings, locale, setLocale } = useTranslation();
   const { theme, setTheme } = useTheme();
 
@@ -194,6 +197,11 @@ export default function PosPage() {
   // Cart state
   const [saleId, setSaleId] = useState<string>(() => uuidv7());
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [quotationId, setQuotationId] = useState<string | null>(null);
+  const [isLoadQuotationOpen, setIsLoadQuotationOpen] = useState(false);
+  const [customerQuotations, setCustomerQuotations] = useState<any[]>([]);
+  const [isLoadingQuotations, setIsLoadingQuotations] = useState(false);
+  const [isSavingQuotation, setIsSavingQuotation] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer>({
     name: strings.pos.walkInCustomer,
   });
@@ -239,11 +247,30 @@ export default function PosPage() {
       .then((r) => r.json())
       .then((data) => {
         const c = data.data || data;
-        if (active && c && c.loyaltyPointsBalance !== undefined) {
+        if (active && c) {
           setSelectedCustomer((prev) => ({
             ...prev,
             loyaltyPointsBalance: c.loyaltyPointsBalance,
+            customerType: c.customerType,
+            businessName: c.businessName,
+            customerGroupId: c.customerGroupId,
+            customerGroup: c.customerGroup,
           }));
+
+          if (c.customerGroup?.discountBp > 0) {
+            setCartItems((prev) =>
+              prev.map((it) => {
+                if (it.overrideUnitPriceMinor !== undefined) return it;
+                const catalog = it.catalogPriceMinor || it.unitPriceMinor;
+                const discounted = Math.round(catalog * (1 - c.customerGroup.discountBp / 10000));
+                return {
+                  ...it,
+                  unitPriceMinor: discounted,
+                  catalogPriceMinor: catalog > discounted ? catalog : undefined,
+                };
+              })
+            );
+          }
         }
       })
       .catch(() => {});
@@ -1000,6 +1027,11 @@ export default function PosPage() {
       }
     }
 
+    const catalogPriceMinor = lineUnitPriceMinor;
+    if (isB2bActive && selectedCustomer?.customerGroup?.discountBp && selectedCustomer.customerGroup.discountBp > 0) {
+      lineUnitPriceMinor = Math.round(catalogPriceMinor * (1 - selectedCustomer.customerGroup.discountBp / 10000));
+    }
+
     setCartItems((prev) => {
       const existingIdx = prev.findIndex(
         (item) => item.variantId === variant.id && (item.productUnitId || "") === (productUnitId || ""),
@@ -1032,6 +1064,7 @@ export default function PosPage() {
         size,
         color,
         unitPriceMinor: lineUnitPriceMinor,
+        catalogPriceMinor: catalogPriceMinor > lineUnitPriceMinor ? catalogPriceMinor : undefined,
         quantity: qty,
         taxRateBp: variant.taxRateBp ?? product.taxClass?.rateBp ?? 0,
         allowDecimals: Boolean(product.allowDecimalQty ?? product.allowDecimals),
@@ -1071,12 +1104,18 @@ export default function PosPage() {
         }
       }
 
+      const catalogPriceMinor = lineUnitPriceMinor;
+      if (isB2bActive && selectedCustomer?.customerGroup?.discountBp && selectedCustomer.customerGroup.discountBp > 0) {
+        lineUnitPriceMinor = Math.round(catalogPriceMinor * (1 - selectedCustomer.customerGroup.discountBp / 10000));
+      }
+
       next[idx] = {
         ...target,
         productUnitId: unit?.id,
         unitName,
         unitFactor,
         unitPriceMinor: lineUnitPriceMinor,
+        catalogPriceMinor: catalogPriceMinor > lineUnitPriceMinor ? catalogPriceMinor : undefined,
       };
       return next;
     });
@@ -1222,6 +1261,7 @@ export default function PosPage() {
   const handleStartNewSale = () => {
     setSaleId(uuidv7());
     setCartItems([]);
+    setQuotationId(null);
     setSelectedCustomer({ name: strings.pos.walkInCustomer });
     setBillDiscount(undefined);
     setSaleNotes("");
@@ -1240,6 +1280,101 @@ export default function PosPage() {
         searchInputRef.current?.focus();
       }
     }, 50);
+  };
+
+  // B2B: Save Cart as Quotation
+  const handleSaveAsQuotation = async () => {
+    if (!selectedCustomer?.id || cartItems.length === 0) return;
+    try {
+      setIsSavingQuotation(true);
+      const res = await apiFetch("/quotations", {
+        method: "POST",
+        body: JSON.stringify({
+          customerId: selectedCustomer.id,
+          branchId: currentBranch?.id || undefined,
+          notes: saleNotes || undefined,
+          validDays: 15,
+          items: cartItems.map((it) => ({
+            variantId: it.variantId,
+            productUnitId: it.productUnitId || undefined,
+            quantity: it.quantity,
+            unitPriceMinor: it.overrideUnitPriceMinor ?? it.unitPriceMinor,
+            catalogPriceMinor: it.catalogPriceMinor || (it.overrideUnitPriceMinor ?? it.unitPriceMinor),
+          })),
+        }),
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const quote = json.data || json;
+        alert(locale === "bn" ? `কোটেশন সফলভাবে সংরক্ষণ হয়েছে: ${quote.quotationNumber}` : `Quotation saved: ${quote.quotationNumber}`);
+      } else {
+        const errJson = await res.json();
+        alert(errJson.error?.message || errJson.message || "Failed to save quotation");
+      }
+    } catch {
+      alert("Network error saving quotation");
+    } finally {
+      setIsSavingQuotation(false);
+    }
+  };
+
+  // B2B: Fetch Customer Quotations
+  const fetchCustomerQuotations = useCallback(async () => {
+    if (!selectedCustomer?.id) return;
+    try {
+      setIsLoadingQuotations(true);
+      const res = await apiFetch(`/quotations?customerId=${selectedCustomer.id}`);
+      if (res.ok) {
+        const json = await res.json();
+        const list = (json.data || json || []).filter(
+          (q: any) => q.status === "sent" || q.status === "accepted"
+        );
+        setCustomerQuotations(list);
+      }
+    } catch (err) {
+      console.error("Failed to load quotations", err);
+    } finally {
+      setIsLoadingQuotations(false);
+    }
+  }, [apiFetch, selectedCustomer?.id]);
+
+  // B2B: Load Quotation into Cart
+  const handleLoadQuotation = async (quote: any) => {
+    try {
+      setIsLoadingQuotations(true);
+      const res = await apiFetch(`/quotations/${quote.id}/load`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const loadedQuote = json.data || json;
+        const items: CartItem[] = (loadedQuote.items || []).map((it: any) => ({
+          variantId: it.variantId,
+          productId: it.variant?.productId || it.variant?.product?.id || "",
+          name: it.variant?.product?.name || it.variant?.sku || "Product",
+          sku: it.variant?.sku || "",
+          unitPriceMinor: it.unitPriceMinor,
+          overrideUnitPriceMinor: it.unitPriceMinor,
+          catalogPriceMinor: it.catalogPriceMinor && it.catalogPriceMinor > it.unitPriceMinor ? it.catalogPriceMinor : undefined,
+          quantity: Number(it.quantity),
+          productUnitId: it.productUnitId || undefined,
+          unitName: it.unitName || undefined,
+          unitFactor: it.unitFactor || 1,
+          taxRateBp: 0,
+        }));
+        setCartItems(items);
+        setQuotationId(quote.id);
+        setIsLoadQuotationOpen(false);
+      } else {
+        const errJson = await res.json();
+        alert(errJson.error?.message || errJson.message || "Failed to load quotation");
+      }
+    } catch {
+      alert("Network error loading quotation");
+    } finally {
+      setIsLoadingQuotations(false);
+    }
   };
 
   // Complete Sale (with UUID v7 idempotency & retry)
@@ -1327,6 +1462,7 @@ export default function PosPage() {
           branchAddress: currentBranch?.code ? `Branch: ${currentBranch.code}` : undefined,
           customerName: selectedCustomer.name,
           customerPhone: selectedCustomer.phone,
+          businessName: selectedCustomer.businessName,
           shopName: posConfig.shopName,
           receiptHeader: posConfig.receiptHeader,
           receiptFooter: posConfig.receiptFooter,
@@ -1448,6 +1584,8 @@ export default function PosPage() {
       isOffline: isActuallyOffline,
       catalogVersion: currentCatalogVersion,
       customerId: selectedCustomer.id || undefined,
+      quotationId: quotationId || undefined,
+      customerGroupId: selectedCustomer.customerGroupId || undefined,
       pointsRedeemed,
       billDiscount: billDiscount
         ? {
@@ -2535,6 +2673,17 @@ export default function PosPage() {
             >
               <User className="h-3.5 w-3.5 mr-1.5 text-primary shrink-0" />
               <span className="truncate">{selectedCustomer.name}</span>
+              {Boolean(selectedCustomer.customerGroup) && (
+                <span
+                  className="ml-1.5 px-1.5 py-0.5 bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] rounded font-semibold shrink-0"
+                  data-testid="pos-customer-group-pill"
+                >
+                  [{selectedCustomer.customerGroup!.name}
+                  {selectedCustomer.customerGroup!.discountBp > 0
+                    ? ` (-${(selectedCustomer.customerGroup!.discountBp / 100).toFixed(0)}%)`
+                    : ""}]
+                </span>
+              )}
               {(customerBalance?.currentDueMinor ?? Number(selectedCustomer.currentDueMinor || 0)) > 0 && (
                 <span className="ml-1.5 px-1 py-0.5 bg-destructive/15 text-destructive text-[10px] rounded font-mono font-semibold shrink-0">
                   {formatMoney(customerBalance?.currentDueMinor ?? Number(selectedCustomer.currentDueMinor || 0))}
@@ -2549,6 +2698,24 @@ export default function PosPage() {
                 </span>
               )}
             </Button>
+
+            {/* B2B Quotation Load Button */}
+            {isB2bActive && Boolean(selectedCustomer.id) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  fetchCustomerQuotations();
+                  setIsLoadQuotationOpen(true);
+                }}
+                className="h-8 px-2 text-xs font-medium text-primary hover:bg-primary/10 shrink-0 ml-1"
+                data-testid="load-quotation-button"
+                title={locale === "bn" ? "কোটেশন লোড" : "Load quotation"}
+              >
+                <FileText className="h-3.5 w-3.5 mr-1" />
+                <span>{locale === "bn" ? "কোটেশন" : "Quote"}</span>
+              </Button>
+            )}
 
             {/* Hold, Return & Clear Cart Actions */}
             <Button
@@ -2578,6 +2745,21 @@ export default function PosPage() {
                 <PauseCircle className="h-3.5 w-3.5 mr-1" />
                 <span>{locale === "bn" ? "হোল্ড (F8)" : "Hold (F8)"}</span>
               </Button>
+
+              {isB2bActive && Boolean(selectedCustomer.id) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleSaveAsQuotation}
+                  disabled={cartItems.length === 0 || isSavingQuotation}
+                  className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  title={locale === "bn" ? "কোটেশন হিসেবে সংরক্ষণ" : "Save as quotation"}
+                  data-testid="save-quotation-button"
+                >
+                  <FileText className="h-3.5 w-3.5 mr-1" />
+                  <span>{locale === "bn" ? "কোটেশন" : "Save Quote"}</span>
+                </Button>
+              )}
 
               <Button
                 variant="ghost"
@@ -3131,6 +3313,7 @@ export default function PosPage() {
           customerId: selectedCustomer.id,
           customerName: selectedCustomer.name,
           customerPhone: selectedCustomer.phone,
+          businessName: selectedCustomer.businessName,
           billDiscount,
           notes: saleNotes,
           updatedAt: new Date().toISOString(),
@@ -3495,6 +3678,96 @@ export default function PosPage() {
         hasCartItems={cartItems.length > 0}
         hasUnsyncedOutbox={outboxStats.pending > 0 || outboxStats.syncing > 0}
       />
+
+      {/* 16. B2B Quotation Load Dialog */}
+      {isLoadQuotationOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-card border border-border w-full max-w-lg rounded-2xl shadow-2xl p-5 space-y-4 animate-in fade-in"
+          >
+            <div className="flex justify-between items-center border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <FileText className="h-5 w-5 text-primary" />
+                <h3 className="font-semibold text-base">
+                  {locale === "bn" ? "কোটেশন লোড করুন" : "Load Quotation"}
+                </h3>
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setIsLoadQuotationOpen(false)}
+                className="h-7 w-7 rounded-full"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              {locale === "bn"
+                ? `${selectedCustomer.name} এর প্রেরিত ও অনুমোদিত কোটেশনসমূহ`
+                : `Sent & accepted quotations for ${selectedCustomer.name}`}
+            </p>
+
+            <div className="max-h-64 overflow-y-auto divide-y divide-border border border-border rounded-lg">
+              {isLoadingQuotations ? (
+                <div className="p-6 text-center text-xs text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin mx-auto mb-1.5" />
+                  {locale === "bn" ? "কোটেশন লোড হচ্ছে..." : "Loading quotations..."}
+                </div>
+              ) : customerQuotations.length === 0 ? (
+                <div className="p-6 text-center text-xs text-muted-foreground">
+                  {locale === "bn" ? "কোন কোটেশন পাওয়া যায়নি" : "No quotations found"}
+                </div>
+              ) : (
+                customerQuotations.map((q) => (
+                  <div
+                    key={q.id}
+                    className="p-3 flex items-center justify-between text-xs hover:bg-muted/40 transition-colors"
+                  >
+                    <div>
+                      <div className="font-mono font-bold text-foreground">{q.quotationNumber}</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {q.items?.length || 0} {locale === "bn" ? "টি পণ্য" : "items"} • {formatMoney(q.totalMinor)}
+                      </div>
+                      {q.validUntil && (
+                        <div className="text-[10px] text-muted-foreground">
+                          {locale === "bn" ? "মেয়াদ:" : "Valid until:"} {new Date(q.validUntil).toLocaleDateString()}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={q.status === "accepted" ? "success" : "outline"} className="text-[10px]">
+                        {q.status}
+                      </Badge>
+                      <Button
+                        size="sm"
+                        onClick={() => handleLoadQuotation(q)}
+                        data-testid={`load-quote-btn-${q.id}`}
+                        className="h-7 px-3 text-xs"
+                      >
+                        {locale === "bn" ? "লোড করুন" : "Load"}
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsLoadQuotationOpen(false)}
+                className="h-8 text-xs"
+              >
+                {strings.common.cancel}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

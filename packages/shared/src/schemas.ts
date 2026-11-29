@@ -203,6 +203,10 @@ export const UpdateTenantSettingsSchema = z.object({
   currency: z.string().trim().length(3).optional(),
   receipt_header: z.string().trim().max(500).optional(),
   receipt_footer: z.string().trim().max(500).optional(),
+  quotationValidityDays: z.coerce.number().int().min(1).max(365).optional(),
+  quotation_validity_days: z.coerce.number().int().min(1).max(365).optional(),
+  blockSaleOnOverdueDays: z.coerce.number().int().min(0).max(365).optional(),
+  block_sale_on_overdue_days: z.coerce.number().int().min(0).max(365).optional(),
 }).strict();
 export type UpdateTenantSettingsDto = z.infer<typeof UpdateTenantSettingsSchema>;
 
@@ -424,6 +428,14 @@ export const CreateCustomerSchema = z.object({
   address: z.string().trim().max(255).optional(),
   notes: z.string().trim().max(500).optional(),
   creditLimitMinor: z.coerce.number().int().min(0).default(0).optional(),
+  customerGroupId: z.string().uuid().nullable().optional(),
+  customerType: z.enum(["retail", "business"]).default("retail").optional(),
+  businessName: z.string().trim().max(255).nullable().optional(),
+  binNumber: z.string().trim().max(50).nullable().optional(),
+  tradeLicenseNo: z.string().trim().max(100).nullable().optional(),
+  contactPerson: z.string().trim().max(150).nullable().optional(),
+  billingAddress: z.string().trim().max(500).nullable().optional(),
+  deliveryAddress: z.string().trim().max(500).nullable().optional(),
 });
 export type CreateCustomerDto = z.infer<typeof CreateCustomerSchema>;
 

@@ -1325,6 +1325,7 @@ Phase 1F closed at [`31ee28b`](https://github.com/imovi/bangladesh-universal-pos
 | Commit | Description | Status | CI Run ID & Conclusion |
 | :--- | :--- | :--- | :--- |
 | [`e1f09cb`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/e1f09cb) | refactor(modules): retire batch_expiry, audit offline sales misuse and fix units e2e can selection (Section 0) | Completed | [46181846622](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46181846622) (`FAILURE`) |
+| [`fea4087`](https://github.com/imovi/bangladesh-universal-pos-management-system/commit/fea4087) | fix(e2e): update module-settings e2e for available modules and use role divs for offline review summary | Completed | [46183814435](https://github.com/imovi/bangladesh-universal-pos-management-system/actions/runs/46183814435) (`SUCCESS`) |
 
 
 

@@ -24,6 +24,7 @@ import { LoyaltyModule } from "./modules/loyalty/loyalty.module.js";
 import { ImportModule } from "./modules/import/import.module.js";
 import { PlatformModule } from "./modules/platform/platform.module.js";
 import { ModulesModule } from "./modules/modules/modules.module.js";
+import { B2bModule } from "./modules/b2b/b2b.module.js";
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { ModulesModule } from "./modules/modules/modules.module.js";
     ImportModule,
     PlatformModule,
     ModulesModule,
+    B2bModule,
   ],
   controllers: [HealthController],
   providers: [

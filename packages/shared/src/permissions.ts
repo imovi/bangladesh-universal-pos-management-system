@@ -27,7 +27,8 @@ export const PERMISSIONS = {
   SALE_RETURN: "sale.return",
   SALE_RETURN_OVERRIDE: "sale.return.override",
   SALE_CREDIT: "sale.credit",
-  SALE_CREDIT_OVERRIDE: "sale.credit.override",
+  SALE_CREDIT_OVERRIDE: "sale.credit_override",
+  SALE_CREDIT_OVERRIDE_ALT: "sale.credit.override",
   SALE_OFFLINE_REVIEW: "sale.offline_review",
 
   // Stock Transfers
@@ -73,6 +74,12 @@ export const PERMISSIONS = {
   // Loyalty
   LOYALTY_MANAGE: "loyalty.manage",
   LOYALTY_ADJUST: "loyalty.adjust",
+
+  // B2B & Wholesale
+  QUOTATION_VIEW: "quotation.view",
+  QUOTATION_MANAGE: "quotation.manage",
+  CHALLAN_VIEW: "challan.view",
+  CHALLAN_MANAGE: "challan.manage",
 
   // Data Import
   DATA_IMPORT: "data.import",
@@ -135,6 +142,10 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, PermissionKey[]> = {
     PERMISSIONS.PROMOTION_MANAGE,
     PERMISSIONS.PROMOTION_OVERRIDE,
     PERMISSIONS.LOYALTY_ADJUST,
+    PERMISSIONS.QUOTATION_VIEW,
+    PERMISSIONS.QUOTATION_MANAGE,
+    PERMISSIONS.CHALLAN_VIEW,
+    PERMISSIONS.CHALLAN_MANAGE,
   ],
   [SYSTEM_ROLES.CASHIER]: [
     PERMISSIONS.BRANCH_READ,
@@ -150,6 +161,8 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, PermissionKey[]> = {
     PERMISSIONS.CUSTOMER_READ,
     PERMISSIONS.CUSTOMER_MANAGE,
     PERMISSIONS.CUSTOMER_PAYMENT,
+    PERMISSIONS.QUOTATION_VIEW,
+    PERMISSIONS.CHALLAN_VIEW,
   ],
   [SYSTEM_ROLES.STORE_KEEPER]: [
     PERMISSIONS.BRANCH_READ,
@@ -161,6 +174,8 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, PermissionKey[]> = {
     PERMISSIONS.PURCHASE_READ,
     PERMISSIONS.PURCHASE_MANAGE,
     PERMISSIONS.PURCHASE_RECEIVE,
+    PERMISSIONS.CHALLAN_VIEW,
+    PERMISSIONS.CHALLAN_MANAGE,
   ],
 };
 

@@ -35,6 +35,7 @@ export interface ReceiptModel {
   registerName?: string;
   customerName?: string;
   customerPhone?: string;
+  businessName?: string;
   items: ReceiptItem[];
   grossMinor: number;
   discountMinor?: number;
@@ -199,6 +200,9 @@ export function encodeReceiptText(
     const custStr = `Cust: ${receipt.customerName || "Walk-in"}`;
     const phoneStr = receipt.customerPhone || "";
     addText(formatTwoColumns(custStr, phoneStr, width));
+  }
+  if (receipt.businessName) {
+    addText(formatTwoColumns(`Org: ${receipt.businessName}`, "", width));
   }
 
   addText(divider);

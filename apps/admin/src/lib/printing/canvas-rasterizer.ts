@@ -154,6 +154,11 @@ export function renderReceiptToCanvasBitmap(
     }
     y += 20;
   }
+  if (receipt.businessName) {
+    ctx.textAlign = "left";
+    ctx.fillText(`প্রতিষ্ঠান: ${receipt.businessName}`, padding, y);
+    y += 20;
+  }
 
   // Divider
   y += 4;

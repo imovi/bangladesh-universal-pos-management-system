@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth-context";
+import { useAuth, useModules } from "@/lib/auth-context";
 import { useTranslation } from "@/i18n/context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +44,15 @@ interface CustomerRecord {
   email?: string | null;
   address?: string | null;
   notes?: string | null;
+  customerType?: string;
+  businessName?: string | null;
+  binNumber?: string | null;
+  tradeLicenseNo?: string | null;
+  contactPerson?: string | null;
+  billingAddress?: string | null;
+  deliveryAddress?: string | null;
+  customerGroupId?: string | null;
+  customerGroup?: { id: string; name: string; discountBp: number } | null;
   creditLimitMinor?: number;
   currentDueMinor?: number;
   totalSpentMinor: number;
@@ -55,8 +64,11 @@ export default function CustomersPage() {
   const router = useRouter();
   const { apiFetch, hasPermission } = useAuth();
   const { strings, locale } = useTranslation();
+  const { isModuleActive } = useModules();
+  const isB2bActive = isModuleActive("b2b_wholesale");
 
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [customerGroups, setCustomerGroups] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<string>("createdAt");
@@ -76,10 +88,31 @@ export default function CustomersPage() {
     address: "",
     notes: "",
     creditLimit: "0",
+    customerType: "retail",
+    businessName: "",
+    binNumber: "",
+    tradeLicenseNo: "",
+    contactPerson: "",
+    billingAddress: "",
+    deliveryAddress: "",
+    customerGroupId: "",
   });
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [modalSuccess, setModalSuccess] = useState(false);
+
+  useEffect(() => {
+    if (isB2bActive) {
+      apiFetch("/customer-groups")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (json?.data && Array.isArray(json.data)) {
+            setCustomerGroups(json.data);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [apiFetch, isB2bActive]);
 
   const fetchCustomers = useCallback(async () => {
     try {
@@ -121,7 +154,22 @@ export default function CustomersPage() {
 
   const openCreateModal = () => {
     setEditingId(null);
-    setFormData({ name: "", phone: "", email: "", address: "", notes: "", creditLimit: "0" });
+    setFormData({
+      name: "",
+      phone: "",
+      email: "",
+      address: "",
+      notes: "",
+      creditLimit: "0",
+      customerType: "retail",
+      businessName: "",
+      binNumber: "",
+      tradeLicenseNo: "",
+      contactPerson: "",
+      billingAddress: "",
+      deliveryAddress: "",
+      customerGroupId: "",
+    });
     setModalError(null);
     setModalSuccess(false);
     setShowModal(true);
@@ -136,6 +184,14 @@ export default function CustomersPage() {
       address: c.address || "",
       notes: c.notes || "",
       creditLimit: ((c.creditLimitMinor || 0) / 100).toString(),
+      customerType: c.customerType || "retail",
+      businessName: c.businessName || "",
+      binNumber: c.binNumber || "",
+      tradeLicenseNo: c.tradeLicenseNo || "",
+      contactPerson: c.contactPerson || "",
+      billingAddress: c.billingAddress || "",
+      deliveryAddress: c.deliveryAddress || "",
+      customerGroupId: c.customerGroupId || "",
     });
     setModalError(null);
     setModalSuccess(false);
@@ -146,7 +202,7 @@ export default function CustomersPage() {
     e.preventDefault();
     setModalError(null);
 
-    const payload = {
+    const payload: any = {
       name: formData.name.trim(),
       phone: formData.phone.trim(),
       email: formData.email.trim() || undefined,
@@ -154,6 +210,21 @@ export default function CustomersPage() {
       notes: formData.notes.trim() || undefined,
       creditLimitMinor: Math.max(0, Math.round((parseFloat(formData.creditLimit) || 0) * 100)),
     };
+
+    if (isB2bActive) {
+      payload.customerType = formData.customerType;
+      if (formData.customerType === "business") {
+        payload.businessName = formData.businessName.trim() || undefined;
+        payload.binNumber = formData.binNumber.trim() || undefined;
+        payload.tradeLicenseNo = formData.tradeLicenseNo.trim() || undefined;
+        payload.contactPerson = formData.contactPerson.trim() || undefined;
+        payload.billingAddress = formData.billingAddress.trim() || undefined;
+        payload.deliveryAddress = formData.deliveryAddress.trim() || undefined;
+        payload.customerGroupId = formData.customerGroupId || undefined;
+      } else {
+        payload.customerGroupId = null;
+      }
+    }
 
     if (!editingId) {
       const validation = CreateCustomerSchema.safeParse(payload);
@@ -299,7 +370,19 @@ export default function CustomersPage() {
                     className="cursor-pointer hover:bg-muted/30 h-[56px] transition-colors"
                   >
                     <TableCell className="font-semibold text-foreground text-xs sm:text-sm">
-                      {displayName}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{displayName}</span>
+                        {c.customerType === "business" && c.businessName && (
+                          <span className="text-xs text-muted-foreground font-normal">
+                            ({c.businessName})
+                          </span>
+                        )}
+                        {c.customerGroup && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-primary/10 text-primary border border-primary/20">
+                            {c.customerGroup.name}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="font-mono text-xs text-foreground font-semibold">
                       {c.phone}
@@ -438,6 +521,128 @@ export default function CustomersPage() {
                 className="h-9 text-sm"
               />
             </div>
+
+            {isB2bActive && (
+              <div className="p-3 rounded-lg border border-border bg-muted/20 space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">গ্রাহকের ধরন</Label>
+                  <div className="flex items-center gap-4 text-sm">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="customerType"
+                        value="retail"
+                        checked={formData.customerType === "retail"}
+                        onChange={() => setFormData((f) => ({ ...f, customerType: "retail" }))}
+                        className="text-primary"
+                      />
+                      <span>খুচরা গ্রাহক</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="customerType"
+                        value="business"
+                        checked={formData.customerType === "business"}
+                        onChange={() => setFormData((f) => ({ ...f, customerType: "business" }))}
+                        className="text-primary"
+                      />
+                      <span>ব্যবসায়িক / পাইকারি</span>
+                    </label>
+                  </div>
+                </div>
+
+                {formData.customerType === "business" && (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="custBizName" className="text-xs font-semibold">
+                        প্রতিষ্ঠানের নাম (Business Name)
+                      </Label>
+                      <Input
+                        id="custBizName"
+                        value={formData.businessName}
+                        onChange={(e) => setFormData((f) => ({ ...f, businessName: e.target.value }))}
+                        placeholder="যেমন: রহমান টেক্সটাইল লিমিটেড"
+                        className="h-9 text-sm"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="custBin" className="text-xs font-semibold">
+                          BIN নম্বর
+                        </Label>
+                        <Input
+                          id="custBin"
+                          value={formData.binNumber}
+                          onChange={(e) => setFormData((f) => ({ ...f, binNumber: e.target.value }))}
+                          placeholder="000000000-0000"
+                          className="h-9 text-sm font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="custTrade" className="text-xs font-semibold">
+                          ট্রেড লাইসেন্স
+                        </Label>
+                        <Input
+                          id="custTrade"
+                          value={formData.tradeLicenseNo}
+                          onChange={(e) => setFormData((f) => ({ ...f, tradeLicenseNo: e.target.value }))}
+                          placeholder="TL-xxxx"
+                          className="h-9 text-sm font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="custContact" className="text-xs font-semibold">
+                          যোগাযোগকারী ব্যক্তি
+                        </Label>
+                        <Input
+                          id="custContact"
+                          value={formData.contactPerson}
+                          onChange={(e) => setFormData((f) => ({ ...f, contactPerson: e.target.value }))}
+                          placeholder="নাম..."
+                          className="h-9 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="custGroup" className="text-xs font-semibold">
+                          গ্রাহক গ্রুপ
+                        </Label>
+                        <select
+                          id="custGroup"
+                          value={formData.customerGroupId}
+                          onChange={(e) => setFormData((f) => ({ ...f, customerGroupId: e.target.value }))}
+                          className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                        >
+                          <option value="">গ্রুপ নেই (সাধারণ)</option>
+                          {customerGroups.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="custDelivAddr" className="text-xs font-semibold">
+                        ডেলিভারি ঠিকানা
+                      </Label>
+                      <Input
+                        id="custDelivAddr"
+                        value={formData.deliveryAddress}
+                        onChange={(e) => setFormData((f) => ({ ...f, deliveryAddress: e.target.value }))}
+                        placeholder="গুদাম বা ফ্যাক্টরির ঠিকানা..."
+                        className="h-9 text-sm"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="custCreditLimit" className="text-xs font-semibold">

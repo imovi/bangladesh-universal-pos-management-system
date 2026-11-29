@@ -91,24 +91,22 @@ test.describe("Milestone E2: Promotions POS Cashier Flow & Return", () => {
 
   async function ensureShiftIsOpen(page: any) {
     const switchBtn = page.locator('[data-testid="switch-register-btn"]');
-    if (await switchBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
+    if (await switchBtn.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false)) {
       await switchBtn.click();
       await expect(switchBtn).toBeHidden({ timeout: 5000 });
     }
     const confirmBtn = page.locator('[data-testid="confirm-open-shift-button"]');
-    if (await confirmBtn.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false)) {
+    const openShiftBtn = page.locator('[data-testid="open-shift-button"], button:has-text("শিফট শুরু করুন")');
+    if (await confirmBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
       await page.fill('[data-testid="opening-cash-input"]', "500");
       await confirmBtn.click();
       await expect(confirmBtn).toBeHidden({ timeout: 5000 });
-    } else {
-      const openShiftBtn = page.locator('[data-testid="open-shift-button"], button:has-text("শিফট শুরু করুন")');
-      if (await openShiftBtn.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false)) {
-        await openShiftBtn.click();
-        if (await confirmBtn.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false)) {
-          await page.fill('[data-testid="opening-cash-input"]', "500");
-          await confirmBtn.click();
-          await expect(confirmBtn).toBeHidden({ timeout: 5000 });
-        }
+    } else if (await openShiftBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
+      await openShiftBtn.click();
+      if (await confirmBtn.waitFor({ state: "visible", timeout: 4000 }).then(() => true).catch(() => false)) {
+        await page.fill('[data-testid="opening-cash-input"]', "500");
+        await confirmBtn.click();
+        await expect(confirmBtn).toBeHidden({ timeout: 5000 });
       }
     }
   }
@@ -172,9 +170,18 @@ test.describe("Milestone E2: Promotions POS Cashier Flow & Return", () => {
     await expect(checkoutBtn).toBeEnabled({ timeout: 5000 });
     await checkoutBtn.click();
 
+    // If checkout triggered open shift dialog, open shift and click checkout again
+    const confirmOpenShift = page.locator('[data-testid="confirm-open-shift-button"]');
+    if (await confirmOpenShift.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false)) {
+      await page.fill('[data-testid="opening-cash-input"]', "500");
+      await confirmOpenShift.click();
+      await expect(confirmOpenShift).toBeHidden({ timeout: 5000 });
+      await checkoutBtn.click();
+    }
+
     // Payment dialog appears
     const confirmPaymentBtn = page.locator('[data-testid="confirm-payment-button"]');
-    await expect(confirmPaymentBtn).toBeVisible({ timeout: 5000 });
+    await expect(confirmPaymentBtn).toBeVisible({ timeout: 10000 });
     await confirmPaymentBtn.click();
 
     // Receipt appears

@@ -17,6 +17,7 @@ import {
   Settings,
   Store,
   HelpCircle,
+  Briefcase,
 } from "lucide-react";
 
 interface NavItem {
@@ -91,6 +92,19 @@ export function Sidebar({ onCloseMobile }: { onCloseMobile?: () => void }) {
       ],
     },
     {
+      titleKey: "b2bWholesale",
+      href: "/b2b/quotations",
+      icon: Briefcase,
+      permission: "customer.read",
+      module: "b2b_wholesale",
+      subItems: [
+        { titleKey: "quotations", href: "/b2b/quotations", permission: "quotation.view" },
+        { titleKey: "challans", href: "/b2b/challans", permission: "challan.view" },
+        { titleKey: "customerGroups", href: "/customers/groups", permission: "customer.read" },
+        { titleKey: "dueAgingReport", href: "/reports/due-aging", permission: "report.sales" },
+      ],
+    },
+    {
       titleKey: "reports",
       href: "/reports/sales",
       icon: BarChart3,
@@ -100,6 +114,7 @@ export function Sidebar({ onCloseMobile }: { onCloseMobile?: () => void }) {
         { titleKey: "stockReports", href: "/reports/stock", permission: "report.sales" },
         { titleKey: "profitReports", href: "/reports/profit", permission: "report.profit" },
         { titleKey: "dueReports", href: "/reports/due", permission: "report.sales" },
+        { titleKey: "dueAgingReport", href: "/reports/due-aging", permission: "report.sales", module: "b2b_wholesale" },
         { titleKey: "returnsReports", href: "/reports/returns", permission: "report.sales" },
         { titleKey: "damagedStockReports", href: "/reports/damaged", permission: "report.sales" },
         { titleKey: "promotionReports", href: "/reports/promotions", permission: "report.sales" },
@@ -124,15 +139,24 @@ export function Sidebar({ onCloseMobile }: { onCloseMobile?: () => void }) {
   ];
 
   // Filter items based on permissions and active modules
-  const filteredNav = navItems.filter((item) => {
-    if (item.permission && !hasPermission(item.permission)) {
-      return false;
-    }
-    if (item.module && !isModuleActive(item.module)) {
-      return false;
-    }
-    return true;
-  });
+  const filteredNav = navItems
+    .filter((item) => {
+      if (item.permission && !hasPermission(item.permission)) {
+        return false;
+      }
+      if (item.module && !isModuleActive(item.module)) {
+        return false;
+      }
+      return true;
+    })
+    .map((item) => ({
+      ...item,
+      subItems: item.subItems?.filter((sub) => {
+        if (sub.permission && !hasPermission(sub.permission)) return false;
+        if (sub.module && !isModuleActive(sub.module)) return false;
+        return true;
+      }),
+    }));
 
   return (
     <aside className="w-64 flex flex-col h-full bg-card border-r border-border select-none">

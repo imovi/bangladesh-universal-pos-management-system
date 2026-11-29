@@ -23,6 +23,7 @@ export interface ReceiptData {
   branchAddress?: string;
   customerName?: string;
   customerPhone?: string;
+  businessName?: string;
   shopName: string;
   receiptHeader?: string;
   receiptFooter?: string;
@@ -106,6 +107,7 @@ export function ReceiptView({ receipt, onNewSale, timezone = "Asia/Dhaka" }: Rec
           registerName: receipt.registerName,
           customerName: receipt.customerName,
           customerPhone: receipt.customerPhone,
+          businessName: receipt.businessName,
           items: receipt.items.map((i) => ({
             name: i.name,
             sku: i.sku,
@@ -284,6 +286,12 @@ export function ReceiptView({ receipt, onNewSale, timezone = "Asia/Dhaka" }: Rec
             <span>{strings.pos.customerLabel}:</span>
             <span>{receipt.customerName || strings.pos.walkInCustomer}</span>
           </div>
+          {receipt.businessName && (
+            <div className="flex justify-between font-medium">
+              <span>{strings.pos.businessLabel}:</span>
+              <span>{receipt.businessName}</span>
+            </div>
+          )}
           {receipt.customerPhone && (
             <div className="flex justify-between">
               <span>{strings.pos.phoneLabel}:</span>

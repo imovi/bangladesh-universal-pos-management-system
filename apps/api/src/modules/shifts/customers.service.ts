@@ -344,11 +344,12 @@ export class CustomersService {
     tenantId: string,
     customerId: string,
     tx: Prisma.TransactionClient,
+    existingCustomer?: any,
   ) {
-    const customer = await tx.customer.findUnique({
+    const customer = existingCustomer ?? (await tx.customer.findUnique({
       where: { id: customerId },
-    });
-    if (!customer || customer.tenantId !== tenantId) {
+    }));
+    if (!customer || (customer.tenantId && customer.tenantId !== tenantId)) {
       throw new NotFoundException("Customer not found");
     }
 
@@ -462,9 +463,10 @@ export class CustomersService {
     tenantId: string,
     customerId: string,
     existingTx?: Prisma.TransactionClient,
+    existingCustomer?: any,
   ) {
     const run = async (tx: Prisma.TransactionClient) => {
-      const { customer, entries } = await this.getCustomerTransactions(tenantId, customerId, tx);
+      const { customer, entries } = await this.getCustomerTransactions(tenantId, customerId, tx, existingCustomer);
       const totalDebits = entries.reduce((sum, e) => sum + e.debitMinor, 0n);
       const totalCredits = entries.reduce((sum, e) => sum + e.creditMinor, 0n);
       const currentDueMinor = totalDebits > totalCredits ? totalDebits - totalCredits : 0n;

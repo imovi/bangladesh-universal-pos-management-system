@@ -18,40 +18,37 @@ test.describe.serial("Milestone D6: Comprehensive Offline Selling & Sync Verific
     }
 
     // Clean up any lingering shifts from demo seed or previous runs, and ensure a clean shift for owner on REG01
-    try {
-      const loginRes = await request.post("http://localhost:4000/api/v1/auth/login", {
+    const loginRes = await request.post("http://localhost:4000/api/v1/auth/login", {
+      data: {
+        tenantSlug: "artisan-apparel",
+        email: "owner@artisan.com",
+        password: "Password123!",
+      },
+    });
+    expect(loginRes.ok()).toBeTruthy();
+    const token = (await loginRes.json()).data?.accessToken;
+    expect(token).toBeTruthy();
+    const branchesRes = await request.get("http://localhost:4000/api/v1/branches", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(branchesRes.ok()).toBeTruthy();
+    const branch = (await branchesRes.json()).data?.[0];
+    const regRes = await request.get(`http://localhost:4000/api/v1/registers?branchId=${branch.id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(regRes.ok()).toBeTruthy();
+    const reg = (await regRes.json()).data?.[0];
+    if (reg && branch) {
+      const openShiftRes = await request.post("http://localhost:4000/api/v1/shifts/open", {
+        headers: { Authorization: `Bearer ${token}` },
         data: {
-          tenantSlug: "artisan-apparel",
-          email: "owner@artisan.com",
-          password: "Password123!",
+          branchId: branch.id,
+          registerId: reg.id,
+          openingCashMinor: 50000,
+          notes: "E2E Offline Test Shift",
         },
       });
-      if (loginRes.ok()) {
-        const token = (await loginRes.json()).data?.accessToken;
-        if (token) {
-          const branchesRes = await request.get("http://localhost:4000/api/v1/branches", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          const branch = (await branchesRes.json()).data?.[0];
-          const regRes = await request.get(`http://localhost:4000/api/v1/registers?branchId=${branch.id}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          const reg = (await regRes.json()).data?.[0];
-          if (reg && branch) {
-            await request.post("http://localhost:4000/api/v1/shifts/open", {
-              headers: { Authorization: `Bearer ${token}` },
-              data: {
-                branchId: branch.id,
-                registerId: reg.id,
-                openingCashMinor: 50000,
-                notes: "E2E Offline Test Shift",
-              },
-            }).catch(() => {});
-          }
-        }
-      }
-    } catch {
-      // Ignore
+      expect(openShiftRes.ok()).toBeTruthy();
     }
   });
 
@@ -873,18 +870,13 @@ test.describe.serial("Milestone D6: Comprehensive Offline Selling & Sync Verific
 
     // Ensure open shift
     const openShiftBtn = page.locator('[data-testid="open-shift-button"], button:has-text("শিফট শুরু করুন"), button:has-text("Start Shift")');
-    if (await openShiftBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
-      try {
-        await openShiftBtn.click({ timeout: 2000 });
-        const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
-        if (await confirmOpenBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
-          await page.fill('[data-testid="opening-cash-input"]', "1000");
-          await confirmOpenBtn.click();
-          await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
-        }
-      } catch {
-        // Shift already opened or button detached
-      }
+    if (await openShiftBtn.waitFor({ state: "visible", timeout: 5000 }).then(() => true).catch(() => false)) {
+      await openShiftBtn.click();
+      const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
+      await expect(confirmOpenBtn).toBeVisible({ timeout: 5000 });
+      await page.fill('[data-testid="opening-cash-input"]', "1000");
+      await confirmOpenBtn.click();
+      await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
     }
 
     const connPill = page.locator('[data-testid="connection-status-pill"]');
@@ -1000,18 +992,13 @@ test.describe.serial("Milestone D6: Comprehensive Offline Selling & Sync Verific
 
     // Ensure open shift
     const openShiftBtn = page.locator('[data-testid="open-shift-button"], button:has-text("শিফট শুরু করুন"), button:has-text("Start Shift")');
-    if (await openShiftBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
-      try {
-        await openShiftBtn.click({ timeout: 2000 });
-        const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
-        if (await confirmOpenBtn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false)) {
-          await page.fill('[data-testid="opening-cash-input"]', "1000");
-          await confirmOpenBtn.click();
-          await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
-        }
-      } catch {
-        // Shift already opened or button detached
-      }
+    if (await openShiftBtn.waitFor({ state: "visible", timeout: 5000 }).then(() => true).catch(() => false)) {
+      await openShiftBtn.click();
+      const confirmOpenBtn = page.locator('[data-testid="confirm-open-shift-button"]');
+      await expect(confirmOpenBtn).toBeVisible({ timeout: 5000 });
+      await page.fill('[data-testid="opening-cash-input"]', "1000");
+      await confirmOpenBtn.click();
+      await expect(confirmOpenBtn).toBeHidden({ timeout: 10000 });
     }
 
     let intercepted = false;

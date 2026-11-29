@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveB2bLinePrice, amountInWordsBn } from "../src/b2b.js";
+import { resolveB2bLinePrice, amountInWordsBn, allocateQuotationPrices } from "../src/b2b.js";
 
 describe("Phase 2.2: B2B Pricing & Bengali Amount in Words", () => {
   describe("resolveB2bLinePrice()", () => {
@@ -163,6 +163,149 @@ describe("Phase 2.2: B2B Pricing & Bengali Amount in Words", () => {
     it("handles large amounts with multiple crores", () => {
       // 100 crore
       expect(amountInWordsBn(1000000000)).toBe("এক শত কোটি টাকা মাত্র");
+    });
+  });
+
+  describe("allocateQuotationPrices()", () => {
+    const drumVariantId = "var-hcl-drum";
+    const drumUnitId = "unit-drum-200l";
+    const quotedDrumPriceMinor = 790000n; // ৳7,900
+    const normalGroupPriceMinor = 850000n; // ৳8,500
+
+    it("quote 1 drum; sale has two lines of 1 drum -> first line ৳7,900, second line normal group price", () => {
+      const quotationItems = [
+        {
+          id: "qi-1",
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: "1",
+          unitPriceMinor: quotedDrumPriceMinor,
+        },
+      ];
+      const lines = [
+        {
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: 1,
+          normalUnitPriceMinor: normalGroupPriceMinor,
+        },
+        {
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: 1,
+          normalUnitPriceMinor: normalGroupPriceMinor,
+        },
+      ];
+
+      const allocations = allocateQuotationPrices(lines, quotationItems);
+      expect(allocations).toHaveLength(2);
+
+      // First line gets ৳7,900 quoted price
+      expect(allocations[0].isQuotationPriced).toBe(true);
+      expect(allocations[0].unitPriceMinor).toBe(790000n);
+      expect(allocations[0].quotationItemId).toBe("qi-1");
+
+      // Second line gets normal group price ৳8,500
+      expect(allocations[1].isQuotationPriced).toBe(false);
+      expect(allocations[1].unitPriceMinor).toBe(850000n);
+    });
+
+    it("quote 2 drums; sale has two lines of 1 drum -> both ৳7,900", () => {
+      const quotationItems = [
+        {
+          id: "qi-2",
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: "2",
+          unitPriceMinor: quotedDrumPriceMinor,
+        },
+      ];
+      const lines = [
+        {
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: 1,
+          normalUnitPriceMinor: normalGroupPriceMinor,
+        },
+        {
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: 1,
+          normalUnitPriceMinor: normalGroupPriceMinor,
+        },
+      ];
+
+      const allocations = allocateQuotationPrices(lines, quotationItems);
+      expect(allocations).toHaveLength(2);
+
+      expect(allocations[0].isQuotationPriced).toBe(true);
+      expect(allocations[0].unitPriceMinor).toBe(790000n);
+      expect(allocations[1].isQuotationPriced).toBe(true);
+      expect(allocations[1].unitPriceMinor).toBe(790000n);
+    });
+
+    it("quote 2 drums; sale has one line of 3 drums -> whole line normal price", () => {
+      const quotationItems = [
+        {
+          id: "qi-3",
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: "2",
+          unitPriceMinor: quotedDrumPriceMinor,
+        },
+      ];
+      const lines = [
+        {
+          variantId: drumVariantId,
+          productUnitId: drumUnitId,
+          quantity: 3,
+          normalUnitPriceMinor: normalGroupPriceMinor,
+        },
+      ];
+
+      const allocations = allocateQuotationPrices(lines, quotationItems);
+      expect(allocations).toHaveLength(1);
+
+      expect(allocations[0].isQuotationPriced).toBe(false);
+      expect(allocations[0].unitPriceMinor).toBe(850000n);
+    });
+
+    it("quote 1.5 kg; lines 1 kg and 0.5 kg -> both quoted price", () => {
+      const kgVariantId = "var-powder-kg";
+      const quotedKgPriceMinor = 12000n; // ৳120
+      const normalKgPriceMinor = 15000n; // ৳150
+
+      const quotationItems = [
+        {
+          id: "qi-4",
+          variantId: kgVariantId,
+          productUnitId: null,
+          quantity: "1.5",
+          unitPriceMinor: quotedKgPriceMinor,
+        },
+      ];
+      const lines = [
+        {
+          variantId: kgVariantId,
+          productUnitId: null,
+          quantity: 1,
+          normalUnitPriceMinor: normalKgPriceMinor,
+        },
+        {
+          variantId: kgVariantId,
+          productUnitId: null,
+          quantity: 0.5,
+          normalUnitPriceMinor: normalKgPriceMinor,
+        },
+      ];
+
+      const allocations = allocateQuotationPrices(lines, quotationItems);
+      expect(allocations).toHaveLength(2);
+
+      expect(allocations[0].isQuotationPriced).toBe(true);
+      expect(allocations[0].unitPriceMinor).toBe(12000n);
+      expect(allocations[1].isQuotationPriced).toBe(true);
+      expect(allocations[1].unitPriceMinor).toBe(12000n);
     });
   });
 });

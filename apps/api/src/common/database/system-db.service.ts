@@ -52,9 +52,18 @@ export class SystemDbService {
   async findTenantById(id: string) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL ROLE pos_system;`;
-      return tx.tenant.findUnique({
-        where: { id },
-      });
+      const rows = await tx.$queryRaw<Array<any>>`
+        SELECT t.id, t.name, t.slug, t.business_type AS "businessType", t.status, t.settings, t.created_at AS "createdAt", t.updated_at AS "updatedAt",
+          COALESCE(json_agg(json_build_object('key', ff.key, 'allowed', ff.allowed, 'enabled', ff.enabled)) FILTER (WHERE ff.key IS NOT NULL), '[]'::json) as feature_flags
+        FROM tenants t
+        LEFT JOIN feature_flags ff ON ff.tenant_id = t.id AND ff.key LIKE 'module.%'
+        WHERE t.id = ${id}::uuid GROUP BY t.id;
+      `;
+      const tenant = rows[0] || null;
+      if (tenant) {
+        tenant.featureFlags = tenant.feature_flags;
+      }
+      return tenant;
     });
   }
 

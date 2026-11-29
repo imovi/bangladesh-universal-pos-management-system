@@ -1,5 +1,5 @@
 import { computeUnitDerivedPriceMinor } from "./units.js";
-import { roundHalfUp } from "./money.js";
+import { roundHalfUp, parseQuantityThousandths } from "./money.js";
 import { z } from "zod";
 
 export const CreateCustomerGroupSchema = z.object({
@@ -190,6 +190,82 @@ export function resolveB2bLinePrice(input: ResolveB2bLinePriceInput): ResolveB2b
     originalUnitPriceMinor: catalogPriceMinor,
     source: "catalog",
   };
+}
+
+export interface AllocateQuotationPriceLineInput {
+  variantId: string;
+  productUnitId?: string | null;
+  quantity: number | string;
+  normalUnitPriceMinor?: bigint | number;
+}
+
+export interface AllocateQuotationPriceItemInput {
+  id?: string;
+  variantId: string;
+  productUnitId?: string | null;
+  quantity: number | string;
+  unitPriceMinor: bigint | number;
+}
+
+export interface AllocatedQuotationPriceResult {
+  isQuotationPriced: boolean;
+  unitPriceMinor?: bigint;
+  quotationUnitPriceMinor?: bigint;
+  quotationItemId?: string;
+}
+
+/**
+ * Pure function to allocate quotation prices to sale lines sequentially.
+ * Tracks remaining quantity in thousandths per quotation item.
+ * A line receives the quoted price only if its full quantity fits in what remains.
+ * If it fits, that quantity is deducted from the quotation item's remaining quota.
+ * If it does not fit, the whole line gets the normal price (no line splitting).
+ */
+export function allocateQuotationPrices(
+  lines: AllocateQuotationPriceLineInput[],
+  quotationItems: AllocateQuotationPriceItemInput[] | null | undefined,
+): AllocatedQuotationPriceResult[] {
+  if (!quotationItems || quotationItems.length === 0) {
+    return lines.map((line) => ({
+      isQuotationPriced: false,
+      unitPriceMinor: line.normalUnitPriceMinor !== undefined ? BigInt(line.normalUnitPriceMinor) : undefined,
+    }));
+  }
+
+  const quotas = quotationItems.map((qi) => ({
+    id: qi.id,
+    variantId: qi.variantId,
+    productUnitId: qi.productUnitId ?? null,
+    unitPriceMinor: BigInt(qi.unitPriceMinor),
+    remainingThousandths: parseQuantityThousandths(qi.quantity),
+  }));
+
+  return lines.map((line) => {
+    const lineQtyThousandths = parseQuantityThousandths(line.quantity);
+    const lineUnitId = line.productUnitId ?? null;
+
+    const match = quotas.find(
+      (q) =>
+        q.variantId === line.variantId &&
+        q.productUnitId === lineUnitId &&
+        q.remainingThousandths >= lineQtyThousandths,
+    );
+
+    if (match) {
+      match.remainingThousandths -= lineQtyThousandths;
+      return {
+        isQuotationPriced: true,
+        unitPriceMinor: match.unitPriceMinor,
+        quotationUnitPriceMinor: match.unitPriceMinor,
+        quotationItemId: match.id,
+      };
+    }
+
+    return {
+      isQuotationPriced: false,
+      unitPriceMinor: line.normalUnitPriceMinor !== undefined ? BigInt(line.normalUnitPriceMinor) : undefined,
+    };
+  });
 }
 
 // -------------------------------------------------------------

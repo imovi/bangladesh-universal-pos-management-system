@@ -209,7 +209,17 @@ async function main() {
     shifts.push(shift);
   }
 
-  console.log(`[SETUP] Ready: 10 registers initialized with open shifts, stock seeded, and active promotion.`);
+  // Create customer for scenario 1 customer sales
+  const loadCustomer = await apiRequest("/customers", {
+    token,
+    method: "POST",
+    body: JSON.stringify({
+      name: `Load Test Customer ${runId}`,
+      phone: `+88017${Math.floor(10000000 + Math.random() * 90000000)}`,
+    }),
+  });
+
+  console.log(`[SETUP] Ready: 10 registers initialized with open shifts, customer created, stock seeded, and active promotion.`);
 
   // -------------------------------------------------------------------------
   // Scenario 1: Sale Load
@@ -252,7 +262,7 @@ async function main() {
               id: saleId,
               branchId,
               shiftId: shift.id,
-              customerId: null,
+              customerId: (round + idx) % 3 === 0 ? loadCustomer.id : null,
               subtotalMinor: 470000,
               discountMinor: 47000,
               taxMinor: 0,

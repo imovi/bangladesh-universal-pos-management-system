@@ -83,13 +83,14 @@ export function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
 /**
  * Parses numeric or decimal string quantity into integer thousandths (DECIMAL(14,3)).
  */
-export function parseQuantityThousandths(qty: number | string): bigint {
+export function parseQuantityThousandths(qty: number | string | { toString(): string }): bigint {
   if (typeof qty === "number") {
     // Convert to string with 3 decimal places to avoid IEEE 754 drift
     return parseQuantityThousandths(qty.toFixed(3));
   }
 
-  const trimmed = qty.trim();
+  const str = typeof qty === "string" ? qty : String(qty);
+  const trimmed = str.trim();
   const match = trimmed.match(/^(-?\d+)(?:\.(\d+))?$/);
   if (!match) {
     throw new Error(`Invalid quantity string: "${qty}"`);

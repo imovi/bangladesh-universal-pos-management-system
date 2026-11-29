@@ -27,25 +27,21 @@ async function loginAsChemicalOwner(request: APIRequestContext): Promise<{ token
 }
 
 async function closeChemicalShifts(request: APIRequestContext): Promise<void> {
-  try {
-    const { token } = await loginAsChemicalOwner(request);
-    const res = await request.get(`${API_BASE_URL}/shifts?status=open&limit=50`, {
+  const { token } = await loginAsChemicalOwner(request);
+  const res = await request.get(`${API_BASE_URL}/shifts?status=open&limit=50`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok()) return;
+  const json = await res.json();
+  const openShifts = Array.isArray(json.data) ? json.data : (json.data?.items ?? []);
+  for (const shift of openShifts) {
+    await request.post(`${API_BASE_URL}/shifts/${shift.id}/close`, {
       headers: { Authorization: `Bearer ${token}` },
+      data: {
+        closingCashMinor: shift.openingCashMinor || 50000,
+        notes: "E2E cleanup",
+      },
     });
-    if (!res.ok()) return;
-    const json = await res.json();
-    const openShifts = Array.isArray(json.data) ? json.data : (json.data?.items ?? []);
-    for (const shift of openShifts) {
-      await request.post(`${API_BASE_URL}/shifts/${shift.id}/close`, {
-        headers: { Authorization: `Bearer ${token}` },
-        data: {
-          closingCashMinor: shift.openingCashMinor || 50000,
-          notes: "E2E cleanup",
-        },
-      });
-    }
-  } catch {
-    // best-effort cleanup
   }
 }
 

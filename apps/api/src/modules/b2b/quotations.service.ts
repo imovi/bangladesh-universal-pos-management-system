@@ -79,7 +79,9 @@ export class QuotationsService {
       const now = new Date();
       for (const item of items) {
         if (
-          (item.status === "draft" || item.status === "sent") &&
+          item.status !== "converted" &&
+          item.status !== "cancelled" &&
+          item.status !== "expired" &&
           new Date(item.validUntil) < now
         ) {
           item.status = "expired";
@@ -126,9 +128,11 @@ export class QuotationsService {
         });
       }
 
-      // If validUntil has passed and status is draft or sent -> mark expired
+      // If validUntil has passed and status is not converted/cancelled -> mark expired
       if (
-        (quotation.status === "draft" || quotation.status === "sent") &&
+        quotation.status !== "converted" &&
+        quotation.status !== "cancelled" &&
+        quotation.status !== "expired" &&
         new Date(quotation.validUntil) < new Date()
       ) {
         quotation.status = "expired";

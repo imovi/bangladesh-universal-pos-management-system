@@ -152,6 +152,19 @@ export class ChallansService {
 
   async create(tenantId: string, userId: string, dto: CreateDeliveryChallanDto) {
     return this.tenantContext.runWithTenant(tenantId, async (tx) => {
+      // 1. Lock sale row with FOR UPDATE to prevent concurrent over-issuance
+      const lockedSales = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM sales
+        WHERE id = ${dto.saleId}::uuid AND tenant_id = ${tenantId}::uuid
+        FOR UPDATE;
+      `;
+      if (!lockedSales || lockedSales.length === 0) {
+        throw new NotFoundException({
+          code: "SALE_NOT_FOUND",
+          message: "বিক্রয় রেকর্ড পাওয়া যায়নি",
+        });
+      }
+
       const sale = await tx.sale.findUnique({
         where: { id: dto.saleId },
         include: {
@@ -174,7 +187,7 @@ export class ChallansService {
         });
       }
 
-      // Check each item's requested quantity
+      // Check each item's requested quantity using integer thousandths
       const preparedItems: any[] = [];
       for (const item of dto.items) {
         const saleItem = sale.items.find((si) => si.id === item.saleItemId);
@@ -185,20 +198,31 @@ export class ChallansService {
           });
         }
 
-        const soldQty = Number(saleItem.quantity);
-        const returnedQty = saleItem.returnItems.reduce((acc: number, r: any) => acc + Number(r.quantity), 0);
+        const soldQtyThousandths = parseQuantityThousandths(saleItem.quantity);
+        const returnedQtyThousandths = saleItem.returnItems.reduce(
+          (acc: bigint, r: any) => acc + parseQuantityThousandths(r.quantity),
+          0n,
+        );
         // Earlier non-cancelled challans
-        const existingChallanQty = saleItem.challanItems
+        const existingChallanQtyThousandths = saleItem.challanItems
           .filter((ci: any) => ci.challan.status !== "cancelled")
-          .reduce((acc: number, ci: any) => acc + Number(ci.quantity), 0);
+          .reduce((acc: bigint, ci: any) => acc + parseQuantityThousandths(ci.quantity), 0n);
 
-        const availableQty = soldQty - returnedQty - existingChallanQty;
-        const requestedQty = Number(item.quantity);
+        const availableQtyThousandths = soldQtyThousandths - returnedQtyThousandths - existingChallanQtyThousandths;
+        const requestedQtyThousandths = parseQuantityThousandths(item.quantity);
 
-        if (requestedQty > availableQty + 0.0001) {
+        if (requestedQtyThousandths <= 0n) {
+          throw new BadRequestException({
+            code: "INVALID_CHALLAN_QUANTITY",
+            message: "চালানের পরিমাণ শূন্য বা তার কম হতে পারে না",
+          });
+        }
+
+        if (requestedQtyThousandths > availableQtyThousandths) {
+          const availableFormatted = (Number(availableQtyThousandths) / 1000).toFixed(3);
           throw new BadRequestException({
             code: "CHALLAN_QTY_EXCEEDS_SOLD",
-            message: `চালানের পরিমাণ অনুমোদিত পরিমাণের চেয়ে বেশি (বাকি রয়েছে: ${availableQty})`,
+            message: `চালানের পরিমাণ অনুমোদিত পরিমাণের চেয়ে বেশি (বাকি রয়েছে: ${availableFormatted})`,
           });
         }
 

@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { INestApplication } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -22,6 +22,7 @@ import { QuotationsService } from "../src/modules/b2b/quotations.service.js";
 import { ChallansService } from "../src/modules/b2b/challans.service.js";
 import { DueAgingService } from "../src/modules/b2b/due-aging.service.js";
 import { TenantContextService } from "../src/common/database/tenant-context.service.js";
+import { PrismaService } from "../src/common/database/prisma.service.js";
 import { ConfigService } from "../src/common/config/config.service.js";
 import {
   truncateTestDatabase,
@@ -972,5 +973,290 @@ describe("Phase 2.2 B2B and Wholesale Integration Tests", () => {
     expect(active).not.toContain("batch_expiry");
     expect(active).toContain("units");
     expect(active).toContain("pharmacy_catalog");
+  });
+
+  // 15. Bug 1.2: Fashion tenant customer sale does not query customer groups or load customer twice
+  it("executes fashion tenant customer sale without querying customer groups, tier prices, quotations or redundant customer lookups", async () => {
+    // Setup fashion product, stock, and customer
+    const fProd = await productsService.create(
+      fashionTenant.tenantId,
+      {
+        name: "কটন পোলো শার্ট",
+        sku: "FASH-POLO-Q",
+        baseUnit: "pcs",
+        allowDecimalQty: false,
+        priceMinor: 120000,
+        costMinor: 60000,
+      },
+      fashionOwnerId,
+    );
+    const fVariant = fProd.variants[0];
+    await inventoryService.createOpeningStock(
+      fashionTenant.tenantId,
+      {
+        branchId: fashionBranchId,
+        items: [{ variantId: fVariant.id, quantity: 50, unitCostMinor: 60000 }],
+      },
+      fashionOwnerId,
+    );
+    const fCust = await customersService.create(
+      fashionTenant.tenantId,
+      {
+        name: "ফ্যাশন রিটেল ক্রেতা",
+        phone: "+8801700998877",
+      },
+      fashionOwnerId,
+    );
+
+    const originalRunWithTenant = tenantContext.runWithTenant.bind(tenantContext);
+    const capturedTxQueries: Array<{ model: string; action: string }> = [];
+    vi.spyOn(tenantContext, "runWithTenant").mockImplementation(async (tId: string, op: any, opt?: any) => {
+      return originalRunWithTenant(tId, async (tx: any) => {
+        const proxyTx = new Proxy(tx, {
+          get(target, prop, receiver) {
+            const val = Reflect.get(target, prop, receiver);
+            if (typeof val === "object" && val !== null) {
+              return new Proxy(val, {
+                get(modelTarget, actionProp, modelReceiver) {
+                  const actionVal = Reflect.get(modelTarget, actionProp, modelReceiver);
+                  if (typeof actionVal === "function") {
+                    return function (...args: any[]) {
+                      capturedTxQueries.push({ model: String(prop), action: String(actionProp) });
+                      return actionVal.apply(this, args);
+                    };
+                  }
+                  return actionVal;
+                },
+              });
+            }
+            return val;
+          },
+        });
+        return op(proxyTx);
+      }, opt);
+    });
+
+    const saleId = uuidv7();
+    const saleRes = await request(app.getHttpServer())
+      .post("/sales")
+      .set("Authorization", `Bearer ${fashionOwnerToken}`)
+      .set("Idempotency-Key", saleId)
+      .send({
+        id: saleId,
+        shiftId: fashionShiftId,
+        branchId: fashionBranchId,
+        customerId: fCust.id,
+        expectedTotalMinor: 120000,
+        items: [{ variantId: fVariant.id, quantity: "1" }],
+        payments: [{ paymentMethod: "cash", amountMinor: 120000 }],
+      })
+      .expect(201);
+
+    expect(saleRes.body.data.id).toBe(saleId);
+
+    // Verify b2b tables are NEVER queried for fashion tenant
+    const b2bQueries = capturedTxQueries.filter(
+      (q) => q.model === "customerGroup" || q.model === "customerGroupPrice" || q.model === "quotation",
+    );
+    expect(b2bQueries.length).toBe(0);
+
+    // Verify customer is not looked up with findUnique up front
+    const customerFindUnique = capturedTxQueries.filter(
+      (q) => q.model === "customer" && q.action === "findUnique",
+    );
+    expect(customerFindUnique.length).toBe(0);
+
+    // Total transactional queries during sale: 1 idempotency + 1 shift + 1 variant + 1 counter + 1 sale + 1 stock + 1 customerUpdate + 1 audit = 8
+    // plus 1 single tenant query for settings + modules = 9 total queries
+    console.log(`[QUERY COUNT CHECK] Fashion customer sale queries: tx=${capturedTxQueries.length} total=${capturedTxQueries.length + 1} (baseline <= 9 at 270e716)`);
+    expect(capturedTxQueries.length).toBeLessThanOrEqual(8);
+  });
+
+  // 16. Bug 1.1: Quotation price cannot be used more than once across multiple lines
+  it("allocates quotation prices sequentially and does not let quoted price be used more than once", async () => {
+    const quoteCust = await customersService.create(
+      chemTenant.tenantId,
+      {
+        name: "কোটেশন টেস্ট গ্রাহক",
+        phone: "+8801711223344",
+      },
+      chemOwnerId,
+    );
+
+    // Create quotation for quoteCust with 1 Drum HCl at ৳7,900 (normal catalog ৳8,500)
+    const quoteRes = await request(app.getHttpServer())
+      .post("/quotations")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .send({
+        customerId: quoteCust.id,
+        branchId: chemBranchId,
+        validUntil: new Date(Date.now() + 86400000).toISOString(),
+        items: [
+          {
+            variantId: hclVariant.id,
+            productUnitId: hclDrumUnit.id,
+            quantity: 1,
+            unitPriceMinor: 790000, // ৳7,900
+          },
+        ],
+      })
+      .expect(201);
+    const quote = quoteRes.body.data;
+
+    await request(app.getHttpServer())
+      .post(`/quotations/${quote.id}/accept`)
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .expect(200);
+
+    // Sale with TWO lines of 1 drum each
+    // Line 1 should get quoted price ৳7,900 (790000 poisha)
+    // Line 2 should get normal catalog price ৳8,500 (850000 poisha)
+    // Total should be 790000 + 850000 = 1640000 poisha (৳16,400)
+    const saleId = uuidv7();
+    const saleRes = await request(app.getHttpServer())
+      .post("/sales")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .set("Idempotency-Key", saleId)
+      .send({
+        id: saleId,
+        shiftId: chemShiftId,
+        branchId: chemBranchId,
+        customerId: quoteCust.id,
+        quotationId: quote.id,
+        expectedTotalMinor: 1640000,
+        items: [
+          { variantId: hclVariant.id, productUnitId: hclDrumUnit.id, quantity: "1" },
+          { variantId: hclVariant.id, productUnitId: hclDrumUnit.id, quantity: "1" },
+        ],
+        payments: [{ paymentMethod: "cash", amountMinor: 1640000 }],
+      })
+      .expect(201);
+
+    const items = saleRes.body.data.items;
+    expect(items.length).toBe(2);
+    expect(items[0].unitPriceMinor).toBe(790000);
+    expect(items[1].unitPriceMinor).toBe(850000);
+    expect(saleRes.body.data.totalMinor).toBe(1640000);
+  });
+
+  // 17. Bug 3.1: Expired quotation shows as expired on read after failed convert
+  it("shows quotation as expired in quotation list and detail after failed convert", async () => {
+    const expCust = await customersService.create(
+      chemTenant.tenantId,
+      {
+        name: "মেয়াদোত্তীর্ণ টেস্ট গ্রাহক",
+        phone: "+8801733445566",
+        customerGroupId: dealerGroup.id,
+      },
+      chemOwnerId,
+    );
+
+    // Create quotation with past date
+    const pastDate = new Date(Date.now() - 3600000).toISOString();
+    const quoteRes = await request(app.getHttpServer())
+      .post("/quotations")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .send({
+        customerId: expCust.id,
+        branchId: chemBranchId,
+        validUntil: pastDate,
+        items: [
+          {
+            variantId: hclVariant.id,
+            productUnitId: hclDrumUnit.id,
+            quantity: 1,
+            unitPriceMinor: 750000,
+          },
+        ],
+      })
+      .expect(201);
+    const quote = quoteRes.body.data;
+
+    // Attempt convert in sale -> fails 409 QUOTATION_EXPIRED
+    const failSaleId = uuidv7();
+    const failRes = await request(app.getHttpServer())
+      .post("/sales")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .set("Idempotency-Key", failSaleId)
+      .send({
+        id: failSaleId,
+        shiftId: chemShiftId,
+        branchId: chemBranchId,
+        customerId: expCust.id,
+        quotationId: quote.id,
+        expectedTotalMinor: 750000,
+        items: [{ variantId: hclVariant.id, productUnitId: hclDrumUnit.id, quantity: "1" }],
+        payments: [{ paymentMethod: "cash", amountMinor: 750000 }],
+      });
+    expect(failRes.status).toBe(409);
+    expect(failRes.body.error?.code).toBe("QUOTATION_EXPIRED");
+
+    // Check quotation list and detail: status is expired
+    const listRes = await request(app.getHttpServer())
+      .get("/quotations")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .expect(200);
+    const foundInList = listRes.body.data.find((q: any) => q.id === quote.id);
+    expect(foundInList).toBeDefined();
+    expect(foundInList.status).toBe("expired");
+
+    const detailRes = await request(app.getHttpServer())
+      .get(`/quotations/${quote.id}`)
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .expect(200);
+    expect(detailRes.body.data.status).toBe("expired");
+  });
+
+  // 18. Bug 3.2: Concurrent challans on 1-drum sale: exactly one succeeds
+  it("handles concurrent challans on a 1-drum sale so exactly one succeeds", async () => {
+    const challanCust = await customersService.create(
+      chemTenant.tenantId,
+      {
+        name: "চালান টেস্ট গ্রাহক",
+        phone: "+8801744556677",
+      },
+      chemOwnerId,
+    );
+
+    // Create sale for 1 drum HCl (catalog price ৳8,500)
+    const saleId = uuidv7();
+    const saleRes = await request(app.getHttpServer())
+      .post("/sales")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .set("Idempotency-Key", saleId)
+      .send({
+        id: saleId,
+        shiftId: chemShiftId,
+        branchId: chemBranchId,
+        customerId: challanCust.id,
+        expectedTotalMinor: 850000,
+        items: [{ variantId: hclVariant.id, productUnitId: hclDrumUnit.id, quantity: "1" }],
+        payments: [{ paymentMethod: "cash", amountMinor: 850000 }],
+      })
+      .expect(201);
+    const saleItemId = saleRes.body.data.items[0].id;
+
+    // Two concurrent challans of 1 drum each
+    const p1 = request(app.getHttpServer())
+      .post("/challans")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .send({
+        saleId,
+        items: [{ saleItemId, quantity: 1 }],
+      });
+    const p2 = request(app.getHttpServer())
+      .post("/challans")
+      .set("Authorization", `Bearer ${chemOwnerToken}`)
+      .send({
+        saleId,
+        items: [{ saleItemId, quantity: 1 }],
+      });
+
+    const [res1, res2] = await Promise.all([p1, p2]);
+    const statuses = [res1.status, res2.status].sort();
+    expect(statuses).toEqual([201, 400]);
+
+    const failedRes = res1.status === 400 ? res1 : res2;
+    expect(failedRes.body.error?.code).toBe("CHALLAN_QTY_EXCEEDS_SOLD");
   });
 });

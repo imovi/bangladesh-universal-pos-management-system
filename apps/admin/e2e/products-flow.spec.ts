@@ -17,7 +17,7 @@ test.describe("Milestone A3: Products & Variants E2E Flow", () => {
 
     // 2. Go to New Product Page
     await page.goto("/catalog/products/new");
-    await expect(page.locator("h1")).toContainText("নতুন পণ্য যোগ করুন", { timeout: 15000 });
+    await expect(page.locator("h1")).toContainText("নতুন পণ্য যোগ করুন");
 
     const uniqueSuffix = Date.now().toString().slice(-4);
     const productName = `Custom Polo Shirt ${uniqueSuffix}`;

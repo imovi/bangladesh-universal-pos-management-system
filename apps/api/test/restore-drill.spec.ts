@@ -202,7 +202,7 @@ describe("Milestone F2: PostgreSQL Backup & Restore Drill with RLS and Immutabil
     }
 
     await sourcePrisma.$disconnect();
-  }, 180000);
+  }, 60000);
 
   afterAll(async () => {
     if (restoredAdminPrisma) await restoredAdminPrisma.$disconnect().catch(() => {});
@@ -219,7 +219,7 @@ describe("Milestone F2: PostgreSQL Backup & Restore Drill with RLS and Immutabil
     if (fs.existsSync(TEMP_BACKUP_DIR)) {
       fs.rmSync(TEMP_BACKUP_DIR, { recursive: true, force: true });
     }
-  }, 180000);
+  });
 
   it("1. backs up the database, drops it, and restores into a fresh database", async () => {
     // Perform backup of SOURCE_DB
@@ -246,7 +246,7 @@ describe("Milestone F2: PostgreSQL Backup & Restore Drill with RLS and Immutabil
 
     expect(restoreResult.status).toBe("success");
     expect(restoreResult.database).toBe(RESTORED_DB);
-  }, 120000);
+  }, 45000);
 
   it("2. asserts row counts match for all 8 core tables (tenants, products, variants, sales, sale items, stock movements, loyalty ledger, audit logs)", async () => {
     const restoredAdminUrl = `postgresql://pos_admin:pos_secret@${PG_HOST}:${PG_PORT}/${RESTORED_DB}?schema=public`;

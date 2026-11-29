@@ -22,49 +22,51 @@ test.describe("Milestone E2: Promotions POS Cashier Flow & Return", () => {
     token = loginData.data.accessToken;
 
     // 2. Clean up any active promotions and lingering shifts from demo seed
-    try {
-      const existingPromosRes = await request.get("http://localhost:4000/api/v1/promotions?status=active", {
+    const existingPromosRes = await request.get("http://localhost:4000/api/v1/promotions?status=active", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(existingPromosRes.ok()).toBeTruthy();
+    const existingData = await existingPromosRes.json();
+    const activeList = existingData.data?.items || existingData.data?.data || existingData.data || [];
+    for (const p of activeList) {
+      const endRes = await request.post(`http://localhost:4000/api/v1/promotions/${p.id}/end`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (existingPromosRes.ok()) {
-        const existingData = await existingPromosRes.json();
-        const activeList = existingData.data?.items || existingData.data?.data || existingData.data || [];
-        for (const p of activeList) {
-          await request.post(`http://localhost:4000/api/v1/promotions/${p.id}/end`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }).catch(() => {});
-        }
-      }
+      expect(endRes.ok()).toBeTruthy();
+    }
 
-      const branchesRes = await request.get("http://localhost:4000/api/v1/branches", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const branch = (await branchesRes.json()).data?.[0];
-      const regRes = await request.get(`http://localhost:4000/api/v1/registers?branchId=${branch.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const registers = (await regRes.json()).data || [];
-      const reg = registers[0];
-      for (const r of registers) {
-        if (!r.allowOffline) {
-          await request.patch(`http://localhost:4000/api/v1/registers/${r.id}`, {
-            headers: { Authorization: `Bearer ${token}` },
-            data: { allowOffline: true },
-          }).catch(() => {});
-        }
-      }
-      if (reg && branch) {
-        await request.post("http://localhost:4000/api/v1/shifts/open", {
+    const branchesRes = await request.get("http://localhost:4000/api/v1/branches", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(branchesRes.ok()).toBeTruthy();
+    const branch = (await branchesRes.json()).data?.[0];
+    const regRes = await request.get(`http://localhost:4000/api/v1/registers?branchId=${branch.id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(regRes.ok()).toBeTruthy();
+    const registers = (await regRes.json()).data || [];
+    const reg = registers[0];
+    for (const r of registers) {
+      if (!r.allowOffline) {
+        const patchRes = await request.patch(`http://localhost:4000/api/v1/registers/${r.id}`, {
           headers: { Authorization: `Bearer ${token}` },
-          data: {
-            branchId: branch.id,
-            registerId: reg.id,
-            openingCashMinor: 50000,
-            notes: "E2E Promotions Test Shift",
-          },
-        }).catch(() => {});
+          data: { allowOffline: true },
+        });
+        expect(patchRes.ok()).toBeTruthy();
       }
-    } catch {}
+    }
+    if (reg && branch) {
+      const openShiftRes = await request.post("http://localhost:4000/api/v1/shifts/open", {
+        headers: { Authorization: `Bearer ${token}` },
+        data: {
+          branchId: branch.id,
+          registerId: reg.id,
+          openingCashMinor: 50000,
+          notes: "E2E Promotions Test Shift",
+        },
+      });
+      expect(openShiftRes.ok()).toBeTruthy();
+    }
 
     // 3. Create active "Buy 2 Get 1 Free" promotion
     const promoRes = await request.post("http://localhost:4000/api/v1/promotions", {
@@ -181,7 +183,7 @@ test.describe("Milestone E2: Promotions POS Cashier Flow & Return", () => {
 
     // Payment dialog appears
     const confirmPaymentBtn = page.locator('[data-testid="confirm-payment-button"]');
-    await expect(confirmPaymentBtn).toBeVisible({ timeout: 10000 });
+    await expect(confirmPaymentBtn).toBeVisible({ timeout: 5000 });
     await confirmPaymentBtn.click();
 
     // Receipt appears

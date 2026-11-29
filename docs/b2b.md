@@ -95,6 +95,8 @@ $$\text{sent} \xrightarrow{\text{reject / expire}} \text{rejected} \ / \ \text{e
    - In `/pos`, cashiers can click **"কোটেশন লোড" (Load Quotation)**.
    - Only active `sent` or `draft` quotations for the tenant are listed.
    - Loading populates the POS cart with customer, items, units, and locked quotation rates.
+   - **Quotation Price Allocation across Lines:** Quoted quantities are allocated sequentially across sale lines matching variant and unit using `allocateQuotationPrices` (pure function in `@universal-pos/shared`). A line receives the quoted price only if its full quantity fits in the remaining quoted quota. A line that exceeds the remaining quota receives the standard catalog/group price for the entire line (no line splitting).
+   - **Expired Quotation Status Handling:** A quotation whose `validUntil` date has passed is treated as `expired`. The application works out the "expired" status on read (`findAll`, `findOne`, `findActiveForCustomer`) for all non-converted, non-cancelled quotations whose validity has lapsed. When a cashier attempts to convert an expired quotation into a sale, the conversion fails immediately with `409 Conflict` (`QUOTATION_EXPIRED`). Because status is calculated on read, the quotation list and detail views immediately reflect `status: "expired"` without requiring separate write-ahead transactions that could deadlock with the sale's exclusive row lock.
    - When the sale completes, the resulting sale stores `quotationId` and the quotation status automatically updates to `converted`.
 
 ---

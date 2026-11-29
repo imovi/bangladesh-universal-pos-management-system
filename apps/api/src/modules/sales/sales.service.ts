@@ -23,6 +23,8 @@ import {
   earnPoints,
   maxRedeemablePoints,
   resolveB2bLinePrice,
+  allocateQuotationPrices,
+  getActiveModules,
 } from "@universal-pos/shared";
 import { validateDiscountsNonNegative, enforceDiscountAndOverrideLimits } from "./sales-discount.helper.js";
 import { computeSalePayloadHash, matchesSalePayload } from "./sales-hash.helper.js";
@@ -95,7 +97,7 @@ export class SalesService {
     b2bContext?: {
       customerGroup?: { id: string; discountBp: number; creditDays: number; isActive: boolean } | null;
       groupPrices?: Array<{ variantId: string; productUnitId: string | null; priceMinor: bigint }>;
-      quotationItems?: Array<{ variantId: string; productUnitId: string | null; quantity: string; unitPriceMinor: bigint }>;
+      quotationItems?: Array<{ id?: string; variantId: string; productUnitId: string | null; quantity: string; unitPriceMinor: bigint }>;
     },
   ) {
     const canOverride = Boolean(
@@ -107,7 +109,22 @@ export class SalesService {
     const originalPrices: (bigint | null)[] = [];
     const priceFlags: Array<{ flag: string; details?: any }> = [];
 
-    const lineInputs = items.map((it) => {
+    const quoteAllocations = allocateQuotationPrices(
+      items.map((it) => ({
+        variantId: it.variantId,
+        productUnitId: it.productUnitId ?? null,
+        quantity: it.quantity,
+      })),
+      b2bContext?.quotationItems?.map((qi) => ({
+        id: qi.id,
+        variantId: qi.variantId,
+        productUnitId: qi.productUnitId ?? null,
+        quantity: qi.quantity,
+        unitPriceMinor: qi.unitPriceMinor,
+      })),
+    );
+
+    const lineInputs = items.map((it, idx) => {
       const v = variantMap.get(it.variantId);
       if (!v || !v.isActive || !v.product || !v.product.isActive) {
         if (!isOffline) {
@@ -126,19 +143,11 @@ export class SalesService {
       let effectiveBasePrice = catalogPrice;
       let isB2bOrQuotationPriced = false;
 
-      // 1. Check quotation item match first
-      if (b2bContext?.quotationItems && b2bContext.quotationItems.length > 0) {
-        const itemProductUnitId = it.productUnitId ?? null;
-        const matchingQuoteItem = b2bContext.quotationItems.find(
-          (qi) =>
-            qi.variantId === it.variantId &&
-            (qi.productUnitId ?? null) === itemProductUnitId &&
-            parseQuantityThousandths(it.quantity) <= parseQuantityThousandths(qi.quantity),
-        );
-        if (matchingQuoteItem) {
-          effectiveBasePrice = BigInt(matchingQuoteItem.unitPriceMinor);
-          isB2bOrQuotationPriced = true;
-        }
+      // 1. Check quotation item allocation
+      const quoteAlloc = quoteAllocations[idx];
+      if (quoteAlloc?.isQuotationPriced && quoteAlloc.quotationUnitPriceMinor !== undefined) {
+        effectiveBasePrice = quoteAlloc.quotationUnitPriceMinor;
+        isB2bOrQuotationPriced = true;
       }
 
       // 2. If not quotation priced, check customer group price
@@ -465,10 +474,12 @@ export class SalesService {
   private async getTenantSettings(tenantId: string) {
     const tenant = await this.systemDb.findTenantById(tenantId);
     const settings = (tenant?.settings as Record<string, unknown>) || {};
+    const activeModules = getActiveModules(tenant?.featureFlags || []);
     return {
       pricesIncludeTax: (settings.prices_include_tax as boolean) ?? true,
       timeZone: (settings.timezone as string) || "Asia/Dhaka",
       blockSaleOnOverdueDays: Number(settings.blockSaleOnOverdueDays ?? settings.block_sale_on_overdue_days ?? 0),
+      activeModules,
     };
   }
 
@@ -506,34 +517,26 @@ export class SalesService {
     user?: { isOwner?: boolean; permissions?: string[] },
   ) {
     const payloadHash = computeSalePayloadHash(dto);
-    const { pricesIncludeTax, timeZone, blockSaleOnOverdueDays } = await this.getTenantSettings(tenantId);
+    const { pricesIncludeTax, timeZone, blockSaleOnOverdueDays, activeModules } = await this.getTenantSettings(tenantId);
 
     const hasAnyUnit = dto.items.some((i) => !!i.productUnitId);
-    let isUnitsModuleActive = true;
-    if (hasAnyUnit) {
-      isUnitsModuleActive = await this.modulesService.isModuleActiveForTenant(tenantId, "units");
-      if (!isUnitsModuleActive && !dto.isOffline) {
-        throw new ForbiddenException({
-          code: "MODULE_DISABLED",
-          message: "পরিমাপের একক ও রূপান্তর মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
-          moduleKey: "units",
-        });
-      }
+    const isUnitsModuleActive = activeModules.includes("units");
+    if (hasAnyUnit && !isUnitsModuleActive && !dto.isOffline) {
+      throw new ForbiddenException({
+        code: "MODULE_DISABLED",
+        message: "পরিমাপের একক ও রূপান্তর মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+        moduleKey: "units",
+      });
     }
 
     const hasB2bField = Boolean(dto.customerGroupId || dto.quotationId);
-    let isB2bModuleActive = false;
-    if (hasB2bField) {
-      isB2bModuleActive = await this.modulesService.isModuleActiveForTenant(tenantId, "b2b_wholesale");
-      if (!isB2bModuleActive && !dto.isOffline) {
-        throw new ForbiddenException({
-          code: "MODULE_DISABLED",
-          message: "পাইকারি ও করপোরেট বিক্রয় মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
-          moduleKey: "b2b_wholesale",
-        });
-      }
-    } else if (dto.customerId) {
-      isB2bModuleActive = await this.modulesService.isModuleActiveForTenant(tenantId, "b2b_wholesale");
+    const isB2bModuleActive = activeModules.includes("b2b_wholesale");
+    if (hasB2bField && !isB2bModuleActive && !dto.isOffline) {
+      throw new ForbiddenException({
+        code: "MODULE_DISABLED",
+        message: "পাইকারি ও করপোরেট বিক্রয় মডিউলটি আপনার দোকানের জন্য চালু করা নেই।",
+        moduleKey: "b2b_wholesale",
+      });
     }
 
     try {
@@ -546,10 +549,11 @@ export class SalesService {
         let customerGroupPrices: any[] = [];
         let quotationItems: any[] = [];
 
-        if (dto.customerId) {
+        // Only load customer up-front if B2B is active or customerGroupId is specified
+        if (dto.customerId && (isB2bModuleActive || dto.customerGroupId)) {
           customer = await tx.customer.findUnique({
             where: { id: dto.customerId },
-            select: { id: true, customerGroupId: true, customerType: true },
+            select: { id: true, customerGroupId: true, customerType: true, creditLimitMinor: true },
           });
           if (!customer) {
             throw new NotFoundException("Customer not found");
@@ -613,10 +617,6 @@ export class SalesService {
             });
           }
           if (new Date() > new Date(lockedQuote.valid_until) || lockedQuote.status === "expired") {
-            await tx.quotation.update({
-              where: { id: lockedQuote.id },
-              data: { status: "expired" },
-            });
             throw new ConflictException({
               code: "QUOTATION_EXPIRED",
               message: "কোটেশনের মেয়াদ শেষ হয়ে গেছে।",
@@ -1324,7 +1324,7 @@ export class SalesService {
             }
           }
 
-          const balance = await this.customersService.getBalance(tenantId, dto.customerId, tx);
+          const balance = await this.customersService.getBalance(tenantId, dto.customerId, tx, customer);
           const currentDueMinor = balance.currentDueMinor;
           const creditLimitMinor = balance.creditLimitMinor;
           const willExceed = (BigInt(currentDueMinor) + dueMinor) > BigInt(creditLimitMinor);
